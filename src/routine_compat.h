@@ -3,6 +3,10 @@
 
 #include "rapp.h"
 
+#ifndef MAXULONG
+#define MAXULONG 0xFFFFFFFFUL
+#endif
+
 // Config functions (public routine uses _ex suffix for section_name parameter)
 #define _r_config_getboolean(key_name, def_value, section_name) _r_config_getboolean_ex((key_name), (def_value), (section_name))
 #define _r_config_getlong(key_name, def_value, section_name) _r_config_getlong_ex((key_name), (def_value), (section_name))

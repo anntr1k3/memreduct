@@ -15,6 +15,8 @@ DEFINE_GUID (GUID_TrayIcon, 0xAE9053F0, 0x8D59, 0x4803, 0x9A, 0xBB, 0x74, 0xAF, 
 #define TIMER 1000
 #define UID 1337
 
+#define RM_CLEANUP_DONE (WM_APP + 20)
+
 #define LANG_SUBMENU 1
 #define LANG_MENU 4
 
@@ -69,6 +71,7 @@ typedef struct _STATIC_DATA
 	HBITMAP hbitmap;
 	HBITMAP hbitmap_mask;
 	HFONT hfont;
+	HICON hicon;
 	RECT icon_size;
 	ULONG ms_prev;
 } STATIC_DATA, *PSTATIC_DATA;
@@ -80,5 +83,15 @@ typedef enum _CLEANUP_SOURCE_ENUM
 	SOURCE_HOTKEY,
 	SOURCE_CMDLINE
 } CLEANUP_SOURCE_ENUM, *PCLEANUP_SOURCE_ENUM;
+
+typedef struct _APP_CLEANUP_CONTEXT
+{
+	HWND hwnd;
+	CLEANUP_SOURCE_ENUM src;
+	ULONG mask;
+	ULONG64 reduct_after;
+	WCHAR buffer_region[0x100];
+	BOOLEAN is_silent;
+} APP_CLEANUP_CONTEXT, *PAPP_CLEANUP_CONTEXT;
 
 
