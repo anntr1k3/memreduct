@@ -17,13 +17,6 @@ DEFINE_GUID (GUID_TrayIcon, 0xAE9053F0, 0x8D59, 0x4803, 0x9A, 0xBB, 0x74, 0xAF, 
 
 #define RM_CLEANUP_DONE (WM_APP + 20)
 
-#define LANG_SUBMENU 1
-#define LANG_MENU 4
-
-#define TRAY_SUBMENU_1 4
-#define TRAY_SUBMENU_2 5
-#define TRAY_SUBMENU_3 6
-
 #define DEFAULT_AUTOREDUCT_VAL 90
 #define DEFAULT_AUTOREDUCTINTERVAL_VAL 30
 
@@ -69,11 +62,7 @@ typedef struct _STATIC_DATA
 	HDC hdc;
 	HDC hdc_mask;
 	HBITMAP hbitmap;
-	HBITMAP hbitmap_alpha;
 	HBITMAP hbitmap_mask;
-	PDWORD dwbits_icon_argb;
-	PDWORD dwbits_icon_bw;
-	LONG dwbits_icon_length;
 	HFONT hfont;
 	HICON hicon;
 	RECT icon_size;

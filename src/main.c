@@ -18,126 +18,6 @@ static BOOLEAN autoreduct_cooldown_ready;
 
 static volatile LONG cleanup_in_progress = 0;
 
-ULONG limits_arr[13] = {0};
-ULONG intervals_arr[13] = {0};
-
-INT WINAPIV compare_numbers (
-	_In_opt_ PVOID context,
-	_In_ LPCVOID ptr1,
-	_In_ LPCVOID ptr2
-)
-{
-	ULONG val1, val2;
-
-	UNREFERENCED_PARAMETER (context);
-
-	val1 = *(const ULONG *)ptr1;
-	val2 = *(const ULONG *)ptr2;
-
-	if (val1 < val2)
-		return -1;
-
-	if (val1 > val2)
-		return 1;
-
-	return 0;
-}
-
-VOID _app_generate_array (
-	_Out_ _Writable_elements_ (count) PULONG integers,
-	_In_ ULONG_PTR count,
-	_In_ ULONG value,
-	_In_ ULONG max_value
-)
-{
-	PR_HASHTABLE hashtable;
-	ULONG_PTR enum_key = 0;
-	ULONG hash_code, index = 0;
-
-	RtlSecureZeroMemory (integers, sizeof (ULONG) * count);
-
-	hashtable = _r_obj_createhashtable (sizeof (BOOLEAN), 0x10, NULL);
-
-	for (index = 1; index <= 9; index++)
-	{
-		if (index * 10 <= max_value)
-			_r_obj_addhashtableitem (hashtable, index * 10, NULL);
-	}
-
-	for (index = (value > 2) ? (value - 2) : 1; index <= (value + 2); index++)
-	{
-		if (index >= 1 && index <= max_value)
-			_r_obj_addhashtableitem (hashtable, index, NULL);
-	}
-
-	index = 0;
-
-	while (_r_obj_enumhashtable (hashtable, NULL, &hash_code, &enum_key))
-	{
-		if (hash_code > 0 && hash_code <= max_value)
-		{
-			integers[index] = hash_code;
-
-			if (++index >= count)
-				break;
-		}
-	}
-
-	qsort_s (integers, index, sizeof (ULONG), &compare_numbers, NULL);
-
-	_r_obj_dereference (hashtable);
-}
-
-VOID _app_generate_menu (
-	_In_ HMENU hsubmenu,
-	_In_ ULONG menu_idx,
-	_Out_ _Writable_elements_ (count) PULONG integers,
-	_In_ ULONG_PTR count,
-	_In_ LPCWSTR format,
-	_In_ ULONG value,
-	_In_ ULONG max_value,
-	_In_ BOOLEAN is_enabled
-)
-{
-	WCHAR buffer[0x40];
-	ULONG menu_value;
-	ULONG menu_id, menu_items = 0;
-	BOOLEAN is_checked = FALSE;
-
-	_r_menu_setitemtext (hsubmenu, 0, TRUE, _r_locale_getstring (IDS_TRAY_DISABLE));
-
-	_app_generate_array (integers, count, value, max_value);
-
-	for (ULONG i = 0; i < count; i++)
-	{
-		menu_value = integers[i];
-
-		if (!menu_value)
-			continue;
-
-		menu_id = (menu_idx + i);
-
-		_r_str_printf (buffer, RTL_NUMBER_OF (buffer), format, menu_value);
-
-		_r_menu_additem (hsubmenu, menu_id, buffer);
-
-		if (!_r_sys_iselevated ())
-			_r_menu_enableitem (hsubmenu, menu_id, FALSE, FALSE);
-
-		if (value == menu_value)
-		{
-			_r_menu_checkitem (hsubmenu, menu_id, menu_id, MF_BYCOMMAND, menu_id);
-
-			is_checked = TRUE;
-		}
-
-		menu_items += 1;
-	}
-
-	if (!is_enabled || !is_checked)
-		_r_menu_checkitem (hsubmenu, 0, menu_items + 2, MF_BYPOSITION, 0);
-}
-
 ULONG _app_getlimitvalue ()
 {
 	return _r_calc_clamp (_r_config_getulong (L"AutoreductValue", DEFAULT_AUTOREDUCT_VAL, NULL), 0, 100);
@@ -724,15 +604,12 @@ VOID _app_fontinit (
 {
 	RtlZeroMemory (logfont, sizeof (LOGFONT));
 
-	_r_str_copy (logfont->lfFaceName, LF_FACESIZE, L"Lucida Console");
+	_r_str_copy (logfont->lfFaceName, LF_FACESIZE, L"Segoe UI");
 
 	logfont->lfHeight = _r_dc_fontsizetoheight (8, dpi_value);
 	logfont->lfWeight = FW_NORMAL;
-
-	_r_config_getfont (L"TrayFont", logfont, dpi_value, NULL);
-
 	logfont->lfCharSet = DEFAULT_CHARSET;
-	logfont->lfQuality = _r_config_getboolean (L"TrayUseAntialiasing", FALSE, NULL) ? CLEARTYPE_QUALITY : NONANTIALIASED_QUALITY;
+	logfont->lfQuality = CLEARTYPE_QUALITY;
 }
 
 VOID _app_drawbackground (
@@ -740,8 +617,7 @@ VOID _app_drawbackground (
 	_In_ COLORREF bg_clr,
 	_In_ COLORREF pen_clr,
 	_In_ COLORREF brush_clr,
-	_In_ LPCRECT rect,
-	_In_ BOOLEAN is_round
+	_In_ LPCRECT rect
 )
 {
 	HGDIOBJ prev_brush, prev_pen;
@@ -756,111 +632,12 @@ VOID _app_drawbackground (
 	SetDCBrushColor (hdc, brush_clr);
 
 	_r_dc_fillrect (hdc, rect, bg_clr);
-
-	if (is_round)
-	{
-		RoundRect (hdc, rect->left, rect->top, rect->right, rect->bottom, rect->right - 2, rect->right / 2);
-	}
-	else
-	{
-		Rectangle (hdc, rect->left, rect->top, rect->right, rect->bottom);
-	}
+	Rectangle (hdc, rect->left, rect->top, rect->right, rect->bottom);
 
 	SelectObject (hdc, prev_brush);
 	SelectObject (hdc, prev_pen);
 
 	SetBkColor (hdc, prev_clr);
-}
-
-VOID _app_drawbackground_withalpha (
-	_In_ HDC hdc,
-	_In_ COLORREF pen_clr,
-	_In_ COLORREF brush_clr,
-	_In_ LPCRECT rect,
-	_In_ BOOLEAN is_round
-)
-{
-	HGDIOBJ prev_brush, prev_pen;
-	COLORREF prev_clr;
-
-	prev_brush = SelectObject (hdc, GetStockObject (DC_BRUSH));
-	prev_pen = SelectObject (hdc, GetStockObject (DC_PEN));
-	prev_clr = SetBkColor (hdc, brush_clr);
-
-	SetDCPenColor (hdc, pen_clr);
-	SetDCBrushColor (hdc, brush_clr);
-
-	_r_dc_fillrect (hdc, rect, 0);
-
-	if (is_round)
-	{
-		RoundRect (hdc, rect->left, rect->top, rect->right, rect->bottom, rect->right >> 1, rect->bottom >> 1);
-	}
-	else
-	{
-		Rectangle (hdc, rect->left, rect->top, rect->right, rect->bottom);
-	}
-
-	SelectObject (hdc, prev_brush);
-	SelectObject (hdc, prev_pen);
-	SetBkColor (hdc, prev_clr);
-}
-
-// Calculated alpha from grayscale mask for smoother transparent / rounded tray icons (PR #271)
-VOID _app_setupalpha (
-	_Inout_ PDWORD bits_argb,
-	_In_ PDWORD bits_bw,
-	_In_ LONG bits_length
-)
-{
-	if (!bits_argb || !bits_bw || bits_length <= 0)
-		return;
-
-	while (bits_length-- > 0)
-	{
-		DWORD color = bits_bw[bits_length];
-		BYTE r = (BYTE)(color & 0xFF);
-		BYTE g = (BYTE)((color >> 8) & 0xFF);
-		BYTE b = (BYTE)((color >> 16) & 0xFF);
-		BYTE alpha;
-
-		if (r > g && r > b)
-			alpha = r;
-		else if (g > b)
-			alpha = g;
-		else
-			alpha = b;
-
-		if (alpha == 0xFF)
-		{
-			bits_argb[bits_length] |= 0xFF000000;
-			continue;
-		}
-
-		if (alpha == 0x00)
-		{
-			bits_argb[bits_length] = 0x01000000; // non-zero alpha keeps GDI mask transparent
-			continue;
-		}
-
-		color = bits_argb[bits_length];
-		r = (BYTE)(color & 0xFF);
-		g = (BYTE)((color >> 8) & 0xFF);
-		b = (BYTE)((color >> 16) & 0xFF);
-
-		{
-			FLOAT alpha_mlp = 255.0f / (FLOAT)alpha;
-			ULONG nr = (ULONG)((FLOAT)r * alpha_mlp);
-			ULONG ng = (ULONG)((FLOAT)g * alpha_mlp);
-			ULONG nb = (ULONG)((FLOAT)b * alpha_mlp);
-
-			if (nr > 255) nr = 255;
-			if (ng > 255) ng = 255;
-			if (nb > 255) nb = 255;
-
-			bits_argb[bits_length] = ((DWORD)alpha << 24) | ((DWORD)nb << 16) | ((DWORD)ng << 8) | (DWORD)nr;
-		}
-	}
 }
 
 HICON _app_iconcreate (
@@ -875,17 +652,13 @@ HICON _app_iconcreate (
 	HICON hicon_new;
 	COLORREF bg_color, text_color;
 	INT prev_mode;
-	BOOLEAN is_border, is_round, is_transparent, has_danger;
+	BOOLEAN has_danger;
 
 	if (!config.hdc || !config.hdc_mask || !config.hbitmap || !config.hbitmap_mask)
 		return NULL;
 
-	text_color = _r_config_getulong (L"TrayColorText", TRAY_COLOR_TEXT, NULL);
-	bg_color = _r_config_getulong (L"TrayColorBg", TRAY_COLOR_BG, NULL);
-
-	is_transparent = _r_config_getboolean (L"TrayUseTransparency", FALSE, NULL);
-	is_border = _r_config_getboolean (L"TrayShowBorder", FALSE, NULL);
-	is_round = _r_config_getboolean (L"TrayRoundCorners", FALSE, NULL);
+	text_color = TRAY_COLOR_TEXT;
+	bg_color = TRAY_COLOR_BG;
 
 	if (percent == MAXULONG)
 	{
@@ -896,18 +669,13 @@ HICON _app_iconcreate (
 
 	has_danger = (percent >= _app_getdangervalue ());
 
-	if (has_danger || percent >= _app_getwarningvalue ())
+	if (has_danger)
 	{
-		if (_r_config_getboolean (L"TrayChangeBg", TRUE, NULL))
-		{
-			bg_color = has_danger ? _r_config_getulong (L"TrayColorDanger", TRAY_COLOR_DANGER, NULL) : _r_config_getulong (L"TrayColorWarning", TRAY_COLOR_WARNING, NULL);
-
-			is_transparent = FALSE;
-		}
-		else
-		{
-			text_color = has_danger ? _r_config_getulong (L"TrayColorDanger", TRAY_COLOR_DANGER, NULL) : _r_config_getulong (L"TrayColorWarning", TRAY_COLOR_WARNING, NULL);
-		}
+		bg_color = TRAY_COLOR_DANGER;
+	}
+	else if (percent >= _app_getwarningvalue ())
+	{
+		bg_color = TRAY_COLOR_WARNING;
 	}
 
 	// set tray text
@@ -920,14 +688,7 @@ HICON _app_iconcreate (
 	prev_font = SelectObject (config.hdc, config.hfont);
 	prev_mode = SetBkMode (config.hdc, TRANSPARENT);
 
-	if (is_transparent || is_round)
-	{
-		_app_drawbackground_withalpha (config.hdc, is_border ? text_color : bg_color, is_transparent ? TRAY_COLOR_BLACK : bg_color, &config.icon_size, is_round);
-	}
-	else
-	{
-		_app_drawbackground (config.hdc, bg_color, is_border ? text_color : bg_color, bg_color, &config.icon_size, FALSE);
-	}
+	_app_drawbackground (config.hdc, bg_color, bg_color, bg_color, &config.icon_size);
 
 	_r_dc_drawtext (NULL, config.hdc, &sr, &config.icon_size, 0, 0, DT_VCENTER | DT_CENTER | DT_SINGLELINE | DT_NOCLIP | DT_NOPREFIX, text_color);
 
@@ -936,45 +697,10 @@ HICON _app_iconcreate (
 	SelectObject (config.hdc, prev_font);
 	SelectObject (config.hdc, prev_bmp);
 
-	if ((is_transparent || is_round) && config.hbitmap_alpha && config.dwbits_icon_argb && config.dwbits_icon_bw)
-	{
-		prev_bmp = SelectObject (config.hdc_mask, config.hbitmap_alpha);
-		prev_font = SelectObject (config.hdc_mask, config.hfont);
-		prev_mode = SetBkMode (config.hdc_mask, TRANSPARENT);
-
-		if (is_transparent)
-		{
-			_app_drawbackground_withalpha (config.hdc_mask, is_border ? TRAY_COLOR_WHITE : TRAY_COLOR_BLACK, TRAY_COLOR_BLACK, &config.icon_size, is_round);
-			_r_dc_drawtext (NULL, config.hdc_mask, &sr, &config.icon_size, 0, 0, DT_VCENTER | DT_CENTER | DT_SINGLELINE | DT_NOCLIP | DT_NOPREFIX, TRAY_COLOR_WHITE);
-		}
-		else
-		{
-			_app_drawbackground_withalpha (config.hdc_mask, TRAY_COLOR_WHITE, TRAY_COLOR_WHITE, &config.icon_size, is_round);
-		}
-
-		SetBkMode (config.hdc_mask, prev_mode);
-
-		SelectObject (config.hdc_mask, prev_font);
-		SelectObject (config.hdc_mask, prev_bmp);
-
-		_app_setupalpha (config.dwbits_icon_argb, config.dwbits_icon_bw, config.dwbits_icon_length);
-	}
-	else
-	{
-		// draw mask device context (opaque fallback)
-		prev_bmp = SelectObject (config.hdc_mask, config.hbitmap_mask);
-		prev_font = SelectObject (config.hdc_mask, config.hfont);
-		prev_mode = SetBkMode (config.hdc_mask, TRANSPARENT);
-
-		_app_drawbackground (config.hdc_mask, TRAY_COLOR_WHITE, is_border ? TRAY_COLOR_BLACK : TRAY_COLOR_WHITE, TRAY_COLOR_BLACK, &config.icon_size, is_round);
-
-		_r_dc_drawtext (NULL, config.hdc_mask, &sr, &config.icon_size, 0, 0, DT_VCENTER | DT_CENTER | DT_SINGLELINE | DT_NOCLIP | DT_NOPREFIX, TRAY_COLOR_BLACK);
-
-		SetBkMode (config.hdc_mask, prev_mode);
-
-		SelectObject (config.hdc_mask, prev_font);
-		SelectObject (config.hdc_mask, prev_bmp);
-	}
+	// draw opaque 1-bit mask (black = show color pixel)
+	prev_bmp = SelectObject (config.hdc_mask, config.hbitmap_mask);
+	_r_dc_fillrect (config.hdc_mask, &config.icon_size, TRAY_COLOR_BLACK);
+	SelectObject (config.hdc_mask, prev_bmp);
 
 	// create icon
 	ii.hbmMask = config.hbitmap_mask;
@@ -1163,13 +889,8 @@ VOID _app_icondestroy ()
 	}
 
 	SAFE_DELETE_OBJECT (config.hbitmap_mask);
-	SAFE_DELETE_OBJECT (config.hbitmap_alpha);
 	SAFE_DELETE_OBJECT (config.hbitmap);
 	SAFE_DELETE_OBJECT (config.hfont);
-
-	config.dwbits_icon_argb = NULL;
-	config.dwbits_icon_bw = NULL;
-	config.dwbits_icon_length = 0;
 
 	SAFE_DELETE_DC (config.hdc_mask);
 	SAFE_DELETE_DC (config.hdc);
@@ -1180,16 +901,12 @@ VOID _app_iconinit (
 )
 {
 	LOGFONT logfont;
+	PVOID bits = NULL;
 	HDC hdc;
 
 	SAFE_DELETE_OBJECT (config.hbitmap_mask);
-	SAFE_DELETE_OBJECT (config.hbitmap_alpha);
 	SAFE_DELETE_OBJECT (config.hbitmap);
 	SAFE_DELETE_OBJECT (config.hfont);
-
-	config.dwbits_icon_argb = NULL;
-	config.dwbits_icon_bw = NULL;
-	config.dwbits_icon_length = 0;
 
 	SAFE_DELETE_DC (config.hdc_mask);
 	SAFE_DELETE_DC (config.hdc);
@@ -1212,10 +929,8 @@ VOID _app_iconinit (
 	config.hdc_mask = CreateCompatibleDC (hdc);
 
 	// init bitmap
-	config.hbitmap = _r_dc_createbitmap (hdc, config.icon_size.right, config.icon_size.bottom, (PVOID_PTR)&config.dwbits_icon_argb);
-	config.hbitmap_alpha = _r_dc_createbitmap (hdc, config.icon_size.right, config.icon_size.bottom, (PVOID_PTR)&config.dwbits_icon_bw);
+	config.hbitmap = _r_dc_createbitmap (hdc, config.icon_size.right, config.icon_size.bottom, &bits);
 	config.hbitmap_mask = CreateBitmap (config.icon_size.right, config.icon_size.bottom, 1, 1, NULL);
-	config.dwbits_icon_length = config.icon_size.right * config.icon_size.bottom;
 
 	ReleaseDC (NULL, hdc);
 }
@@ -1238,16 +953,6 @@ VOID _app_hotkeyinit (
 
 	if (!RegisterHotKey (hwnd, UID, (HIBYTE (hotkey) & 2) | ((HIBYTE (hotkey) & 4) >> 2) | ((HIBYTE (hotkey) & 1) << 2), LOBYTE (hotkey)))
 		_r_show_errormessage (hwnd, L"Could not register hotkey!", NULL, NtLastError (), ET_WINDOWS);
-}
-
-FORCEINLINE VOID _app_setfontcontrol (
-	_In_ HWND hwnd,
-	_In_ INT ctrl_id,
-	_In_ PLOGFONT logfont,
-	_In_ LONG dpi_value
-)
-{
-	_r_ctrl_setstringformat (hwnd, ctrl_id, L"%s, %" TEXT (PR_LONG) L"pt, %" TEXT (PR_LONG), logfont->lfFaceName, _r_dc_fontheighttosize (logfont->lfHeight, dpi_value), logfont->lfWeight);
 }
 
 INT_PTR CALLBACK SettingsProc (
@@ -1277,6 +982,8 @@ INT_PTR CALLBACK SettingsProc (
 
 					_r_button_setcheck (hwnd, IDC_SKIPUACWARNING_CHK, _r_skipuac_isenabled ());
 					_r_button_setcheck (hwnd, IDC_CHECKUPDATES_CHK, _r_update_isenabled (FALSE));
+					_r_button_setcheck (hwnd, IDC_LOGRESULTS_CHK, _r_config_getboolean (L"LogCleanResults", FALSE, NULL));
+					_r_button_setcheck (hwnd, IDC_USEDARKTHEME_CHK, _r_theme_isenabled ());
 
 					_r_locale_enum (hwnd, IDC_LANGUAGE, 0);
 
@@ -1331,11 +1038,18 @@ INT_PTR CALLBACK SettingsProc (
 
 					_r_wnd_removecontext (hwnd, IDC_REGIONS);
 
+					_r_button_setcheck (hwnd, IDC_ALLOWSTANDBYLISTCLEANUP_CHK, _r_config_getboolean (L"IsAllowStandbyListCleanup", FALSE, NULL));
+
 					if (!_r_sys_iselevated ())
 					{
 						_r_ctrl_enable (hwnd, IDC_REGIONS, FALSE);
+						_r_ctrl_enable (hwnd, IDC_ALLOWSTANDBYLISTCLEANUP_CHK, FALSE);
 						_r_ctrl_enable (hwnd, IDC_AUTOREDUCTENABLE_CHK, FALSE);
 						_r_ctrl_enable (hwnd, IDC_AUTOREDUCTINTERVALENABLE_CHK, FALSE);
+						_r_ctrl_enable (hwnd, IDC_AUTOREDUCTCOMMITTED_CHK, FALSE);
+						_r_ctrl_enable (hwnd, IDC_AUTOREDUCTSTANDBY_CHK, FALSE);
+						_r_ctrl_enable (hwnd, IDC_AUTOREDUCTCOOLDOWN_CTRL, FALSE);
+						_r_ctrl_enable (hwnd, IDC_AUTOREDUCTCOOLDOWN, FALSE);
 						_r_ctrl_enable (hwnd, IDC_HOTKEY_CLEAN_CHK, FALSE);
 						_r_ctrl_enable (hwnd, IDC_HOTKEY_CLEAN, FALSE);
 					}
@@ -1352,6 +1066,17 @@ INT_PTR CALLBACK SettingsProc (
 
 					_r_updown_setvalue (hwnd, IDC_AUTOREDUCTINTERVALVALUE, _app_getintervalvalue ());
 
+					_r_button_setcheck (hwnd, IDC_AUTOREDUCTCOMMITTED_CHK, _r_config_getboolean (L"AutoreductCommittedEnable", FALSE, NULL));
+					_r_updown_setrange (hwnd, IDC_AUTOREDUCTCOMMITTEDVALUE, 10, 100);
+					_r_updown_setvalue (hwnd, IDC_AUTOREDUCTCOMMITTEDVALUE, _app_getcommittedlimitvalue ());
+
+					_r_button_setcheck (hwnd, IDC_AUTOREDUCTSTANDBY_CHK, _r_config_getboolean (L"AutoreductStandbyEnable", FALSE, NULL));
+					_r_updown_setrange (hwnd, IDC_AUTOREDUCTSTANDBYVALUE, 10, 100);
+					_r_updown_setvalue (hwnd, IDC_AUTOREDUCTSTANDBYVALUE, _app_getstandbylimitvalue ());
+
+					_r_updown_setrange (hwnd, IDC_AUTOREDUCTCOOLDOWN, 5, 3600);
+					_r_updown_setvalue (hwnd, IDC_AUTOREDUCTCOOLDOWN, _app_getcooldownvalue ());
+
 					_r_button_setcheck (hwnd, IDC_HOTKEY_CLEAN_CHK, _r_config_getboolean (L"HotkeyCleanEnable", FALSE, NULL));
 
 					if (!_r_button_ischecked (hwnd, IDC_HOTKEY_CLEAN_CHK))
@@ -1361,39 +1086,9 @@ INT_PTR CALLBACK SettingsProc (
 
 					_r_wnd_sendcommand (hwnd, IDC_AUTOREDUCTENABLE_CHK, 0);
 					_r_wnd_sendcommand (hwnd, IDC_AUTOREDUCTINTERVALENABLE_CHK, 0);
+					_r_wnd_sendcommand (hwnd, IDC_AUTOREDUCTCOMMITTED_CHK, 0);
+					_r_wnd_sendcommand (hwnd, IDC_AUTOREDUCTSTANDBY_CHK, 0);
 					_r_wnd_sendcommand (hwnd, IDC_HOTKEY_CLEAN_CHK, 0);
-
-					break;
-				}
-
-				case IDD_SETTINGS_APPEARANCE:
-				{
-					LOGFONT logfont;
-					LONG dpi_value;
-
-					_r_button_setcheck (hwnd, IDC_TRAYUSETRANSPARENCY_CHK, _r_config_getboolean (L"TrayUseTransparency", FALSE, NULL));
-					_r_button_setcheck (hwnd, IDC_TRAYSHOWBORDER_CHK, _r_config_getboolean (L"TrayShowBorder", FALSE, NULL));
-					_r_button_setcheck (hwnd, IDC_TRAYROUNDCORNERS_CHK, _r_config_getboolean (L"TrayRoundCorners", FALSE, NULL));
-					_r_button_setcheck (hwnd, IDC_TRAYCHANGEBG_CHK, _r_config_getboolean (L"TrayChangeBg", TRUE, NULL));
-					_r_button_setcheck (hwnd, IDC_TRAYUSEANTIALIASING_CHK, _r_config_getboolean (L"TrayUseAntialiasing", FALSE, NULL));
-
-					dpi_value = _r_dc_gettaskbardpi ();
-
-					_app_fontinit (&logfont, dpi_value);
-					_app_setfontcontrol (hwnd, IDC_FONT, &logfont, dpi_value);
-
-					_r_listview_setstyle (hwnd, IDC_COLORS, LVS_EX_DOUBLEBUFFER | LVS_EX_FULLROWSELECT | LVS_EX_INFOTIP | LVS_EX_LABELTIP, FALSE);
-
-					// fix by @XakerTwo
-					_r_listview_deleteallcolumns (hwnd, IDC_COLORS);
-					_r_listview_deleteallitems (hwnd, IDC_COLORS);
-
-					_r_listview_addcolumn (hwnd, IDC_COLORS, 0, NULL, -100, LVCFMT_LEFT);
-
-					_r_listview_additem (hwnd, IDC_COLORS, 0, _r_locale_getstring (IDS_COLOR_TEXT_HINT), I_DEFAULT, I_DEFAULT, _r_config_getulong (L"TrayColorText", TRAY_COLOR_TEXT, NULL));
-					_r_listview_additem (hwnd, IDC_COLORS, 1, _r_locale_getstring (IDS_COLOR_BACKGROUND_HINT), I_DEFAULT, I_DEFAULT, _r_config_getulong (L"TrayColorBg", TRAY_COLOR_BG, NULL));
-					_r_listview_additem (hwnd, IDC_COLORS, 2, _r_locale_getstring (IDS_COLOR_WARNING_HINT), I_DEFAULT, I_DEFAULT, _r_config_getulong (L"TrayColorWarning", TRAY_COLOR_WARNING, NULL));
-					_r_listview_additem (hwnd, IDC_COLORS, 3, _r_locale_getstring (IDS_COLOR_DANGER_HINT), I_DEFAULT, I_DEFAULT, _r_config_getulong (L"TrayColorDanger", TRAY_COLOR_DANGER, NULL));
 
 					break;
 				}
@@ -1414,36 +1109,6 @@ INT_PTR CALLBACK SettingsProc (
 
 					break;
 				}
-
-				case IDD_SETTINGS_ADVANCED:
-				{
-					_r_button_setcheck (hwnd, IDC_ALLOWSTANDBYLISTCLEANUP_CHK, _r_config_getboolean (L"IsAllowStandbyListCleanup", FALSE, NULL));
-					_r_button_setcheck (hwnd, IDC_LOGRESULTS_CHK, _r_config_getboolean (L"LogCleanResults", FALSE, NULL));
-
-					if (!_r_sys_iselevated ())
-					{
-						_r_ctrl_enable (hwnd, IDC_AUTOREDUCTCOOLDOWN_CTRL, FALSE);
-						_r_ctrl_enable (hwnd, IDC_AUTOREDUCTCOOLDOWN, FALSE);
-						_r_ctrl_enable (hwnd, IDC_AUTOREDUCTCOMMITTED_CHK, FALSE);
-						_r_ctrl_enable (hwnd, IDC_AUTOREDUCTSTANDBY_CHK, FALSE);
-					}
-
-					_r_updown_setrange (hwnd, IDC_AUTOREDUCTCOOLDOWN, 5, 3600);
-					_r_updown_setvalue (hwnd, IDC_AUTOREDUCTCOOLDOWN, _app_getcooldownvalue ());
-
-					_r_button_setcheck (hwnd, IDC_AUTOREDUCTCOMMITTED_CHK, _r_config_getboolean (L"AutoreductCommittedEnable", FALSE, NULL));
-					_r_updown_setrange (hwnd, IDC_AUTOREDUCTCOMMITTEDVALUE, 10, 100);
-					_r_updown_setvalue (hwnd, IDC_AUTOREDUCTCOMMITTEDVALUE, _app_getcommittedlimitvalue ());
-
-					_r_button_setcheck (hwnd, IDC_AUTOREDUCTSTANDBY_CHK, _r_config_getboolean (L"AutoreductStandbyEnable", FALSE, NULL));
-					_r_updown_setrange (hwnd, IDC_AUTOREDUCTSTANDBYVALUE, 10, 100);
-					_r_updown_setvalue (hwnd, IDC_AUTOREDUCTSTANDBYVALUE, _app_getstandbylimitvalue ());
-
-					_r_wnd_sendcommand (hwnd, IDC_AUTOREDUCTCOMMITTED_CHK, 0);
-					_r_wnd_sendcommand (hwnd, IDC_AUTOREDUCTSTANDBY_CHK, 0);
-
-					break;
-				}
 			}
 
 			break;
@@ -1459,7 +1124,6 @@ INT_PTR CALLBACK SettingsProc (
 			_r_ctrl_setstringformat (hwnd, IDC_TITLE_3, L"%s:", _r_locale_getstring (IDS_TITLE_3));
 			_r_ctrl_setstringformat (hwnd, IDC_TITLE_4, L"%s:", _r_locale_getstring (IDS_TITLE_4));
 			_r_ctrl_setstringformat (hwnd, IDC_TITLE_5, L"%s:", _r_locale_getstring (IDS_TITLE_5));
-			_r_ctrl_setstringformat (hwnd, IDC_TITLE_6, L"%s:", _r_locale_getstring (IDS_TITLE_6));
 			_r_ctrl_setstringformat (hwnd, IDC_TITLE_7, L"%s:", _r_locale_getstring (IDS_TITLE_7));
 			_r_ctrl_setstringformat (hwnd, IDC_TITLE_8, L"%s:", _r_locale_getstring (IDS_TITLE_8));
 			_r_ctrl_setstringformat (hwnd, IDC_TITLE_9, L"%s:", _r_locale_getstring (IDS_TITLE_9));
@@ -1474,6 +1138,8 @@ INT_PTR CALLBACK SettingsProc (
 					_r_ctrl_setstring (hwnd, IDC_REDUCTCONFIRMATION_CHK, _r_locale_getstring (IDS_REDUCTCONFIRMATION_CHK));
 					_r_ctrl_setstring (hwnd, IDC_SKIPUACWARNING_CHK, _r_locale_getstring (IDS_SKIPUACWARNING_CHK));
 					_r_ctrl_setstring (hwnd, IDC_CHECKUPDATES_CHK, _r_locale_getstring (IDS_CHECKUPDATES_CHK));
+					_r_ctrl_setstring (hwnd, IDC_LOGRESULTS_CHK, _r_locale_getstring (IDS_LOGRESULTS_CHK));
+					_r_ctrl_setstring (hwnd, IDC_USEDARKTHEME_CHK, _r_locale_getstring (IDS_USEDARKTHEME));
 					_r_ctrl_setstring (hwnd, IDC_LANGUAGE_HINT, _r_locale_getstring (IDS_LANGUAGE_HINT));
 
 					break;
@@ -1501,26 +1167,13 @@ INT_PTR CALLBACK SettingsProc (
 					_r_str_printf (buffer, RTL_NUMBER_OF (buffer), L"%s (win10+)", _r_locale_getstring (IDS_MEMREGION_COMBINEMEMORYLISTS));
 					_r_listview_setitem (hwnd, IDC_REGIONS, 7, 0, buffer, I_DEFAULT, I_DEFAULT, I_DEFAULT);
 
+					_r_ctrl_setstring (hwnd, IDC_ALLOWSTANDBYLISTCLEANUP_CHK, _r_locale_getstring (IDS_ALLOWSTANDBYLISTCLEANUP_CHK));
 					_r_ctrl_setstring (hwnd, IDC_AUTOREDUCTENABLE_CHK, _r_locale_getstring (IDS_AUTOREDUCTENABLE_CHK));
 					_r_ctrl_setstring (hwnd, IDC_AUTOREDUCTINTERVALENABLE_CHK, _r_locale_getstring (IDS_AUTOREDUCTINTERVALENABLE_CHK));
+					_r_ctrl_setstring (hwnd, IDC_AUTOREDUCTCOMMITTED_CHK, _r_locale_getstring (IDS_AUTOREDUCTCOMMITTED_CHK));
+					_r_ctrl_setstring (hwnd, IDC_AUTOREDUCTSTANDBY_CHK, _r_locale_getstring (IDS_AUTOREDUCTSTANDBY_CHK));
+					_r_ctrl_setstring (hwnd, IDC_AUTOREDUCTCOOLDOWN_HINT, _r_locale_getstring (IDS_AUTOREDUCTCOOLDOWN_HINT));
 					_r_ctrl_setstring (hwnd, IDC_HOTKEY_CLEAN_CHK, _r_locale_getstring (IDS_HOTKEY_CLEAN_CHK));
-
-					break;
-				}
-
-				case IDD_SETTINGS_APPEARANCE:
-				{
-					_r_ctrl_setstring (hwnd, IDC_TRAYUSETRANSPARENCY_CHK, _r_locale_getstring (IDS_TRAYUSETRANSPARENCY_CHK));
-					_r_ctrl_setstring (hwnd, IDC_TRAYSHOWBORDER_CHK, _r_locale_getstring (IDS_TRAYSHOWBORDER_CHK));
-					_r_ctrl_setstring (hwnd, IDC_TRAYROUNDCORNERS_CHK, _r_locale_getstring (IDS_TRAYROUNDCORNERS_CHK));
-					_r_ctrl_setstring (hwnd, IDC_TRAYCHANGEBG_CHK, _r_locale_getstring (IDS_TRAYCHANGEBG_CHK));
-					_r_ctrl_setstring (hwnd, IDC_TRAYUSEANTIALIASING_CHK, _r_locale_getstring (IDS_TRAYUSEANTIALIASING_CHK));
-					_r_ctrl_setstring (hwnd, IDC_FONT_HINT, _r_locale_getstring (IDS_FONT_HINT));
-
-					_r_listview_setitem (hwnd, IDC_COLORS, 0, 0, _r_locale_getstring (IDS_COLOR_TEXT_HINT), I_DEFAULT, I_DEFAULT, I_DEFAULT);
-					_r_listview_setitem (hwnd, IDC_COLORS, 1, 0, _r_locale_getstring (IDS_COLOR_BACKGROUND_HINT), I_DEFAULT, I_DEFAULT, I_DEFAULT);
-					_r_listview_setitem (hwnd, IDC_COLORS, 2, 0, _r_locale_getstring (IDS_COLOR_WARNING_HINT), I_DEFAULT, I_DEFAULT, I_DEFAULT);
-					_r_listview_setitem (hwnd, IDC_COLORS, 3, 0, _r_locale_getstring (IDS_COLOR_DANGER_HINT), I_DEFAULT, I_DEFAULT, I_DEFAULT);
 
 					break;
 				}
@@ -1551,19 +1204,6 @@ INT_PTR CALLBACK SettingsProc (
 
 					_r_ctrl_setstring (hwnd, IDC_SHOW_CLEAN_RESULT_CHK, _r_locale_getstring (IDS_SHOW_CLEAN_RESULT_CHK));
 					_r_ctrl_setstring (hwnd, IDC_NOTIFICATIONSOUND_CHK, _r_locale_getstring (IDS_NOTIFICATIONSOUND_CHK));
-
-					break;
-				}
-
-				case IDD_SETTINGS_ADVANCED:
-				{
-					_r_ctrl_setstring (hwnd, IDC_ALLOWSTANDBYLISTCLEANUP_CHK, _r_locale_getstring (IDS_ALLOWSTANDBYLISTCLEANUP_CHK));
-					_r_ctrl_setstring (hwnd, IDC_LOGRESULTS_CHK, _r_locale_getstring (IDS_LOGRESULTS_CHK));
-
-					_r_ctrl_setstringformat (hwnd, IDC_TITLE_ADVANCED_AUTO, L"%s:", _r_locale_getstring (IDS_TITLE_ADVANCED_AUTO));
-					_r_ctrl_setstring (hwnd, IDC_AUTOREDUCTCOOLDOWN_HINT, _r_locale_getstring (IDS_AUTOREDUCTCOOLDOWN_HINT));
-					_r_ctrl_setstring (hwnd, IDC_AUTOREDUCTCOMMITTED_CHK, _r_locale_getstring (IDS_AUTOREDUCTCOMMITTED_CHK));
-					_r_ctrl_setstring (hwnd, IDC_AUTOREDUCTSTANDBY_CHK, _r_locale_getstring (IDS_AUTOREDUCTSTANDBY_CHK));
 
 					break;
 				}
@@ -1618,70 +1258,11 @@ INT_PTR CALLBACK SettingsProc (
 									value = CDRF_NEWFONT;
 								}
 							}
-							else if (lpnmlv->nmcd.hdr.idFrom == IDC_COLORS)
-							{
-								clr = (COLORREF)lpnmlv->nmcd.lItemlParam;
-
-								lpnmlv->clrText = _r_dc_getcolorbrightness (clr);
-								lpnmlv->clrTextBk = clr;
-
-								_r_dc_fillrect (lpnmlv->nmcd.hdc, &lpnmlv->nmcd.rc, clr);
-
-								value = CDRF_NEWFONT;
-							}
 
 							SetWindowLongPtrW (hwnd, DWLP_MSGRESULT, value);
 
 							return value;
 						}
-					}
-
-					break;
-				}
-
-				case NM_DBLCLK:
-				{
-					LPNMITEMACTIVATE lpnmlv = (LPNMITEMACTIVATE)lparam;
-					CHOOSECOLOR cc = {0};
-					COLORREF clr, cust[0x10] = {TRAY_COLOR_DANGER, TRAY_COLOR_WARNING, TRAY_COLOR_BG, TRAY_COLOR_TEXT};
-
-					if (lpnmlv->hdr.idFrom != IDC_COLORS || lpnmlv->iItem == INT_ERROR)
-						break;
-
-					clr = (COLORREF)_r_listview_getitemlparam (hwnd, (INT)(INT_PTR)lpnmlv->hdr.idFrom, lpnmlv->iItem);
-
-					cc.lStructSize = sizeof (CHOOSECOLOR);
-					cc.Flags = CC_RGBINIT | CC_FULLOPEN;
-					cc.hwndOwner = hwnd;
-					cc.lpCustColors = cust;
-					cc.rgbResult = clr;
-
-					// fix by @XakerTwo
-					if (ChooseColorW (&cc) && clr != cc.rgbResult)
-					{
-						if (lpnmlv->iItem == 0)
-						{
-							_r_config_setulong (L"TrayColorText", cc.rgbResult, NULL);
-						}
-						else if (lpnmlv->iItem == 1)
-						{
-							_r_config_setulong (L"TrayColorBg", cc.rgbResult, NULL);
-						}
-						else if (lpnmlv->iItem == 2)
-						{
-							_r_config_setulong (L"TrayColorWarning", cc.rgbResult, NULL);
-						}
-						else if (lpnmlv->iItem == 3)
-						{
-							_r_config_setulong (L"TrayColorDanger", cc.rgbResult, NULL);
-						}
-
-						_r_listview_setitem (hwnd, IDC_COLORS, lpnmlv->iItem, lpnmlv->iSubItem, NULL, I_DEFAULT, I_DEFAULT, cc.rgbResult);
-
-						_r_listview_redraw (hwnd, IDC_COLORS);
-
-						_app_iconinit (_r_dc_gettaskbardpi ());
-						_app_iconredraw (_r_app_gethwnd ());
 					}
 
 					break;
@@ -1878,8 +1459,6 @@ INT_PTR CALLBACK SettingsProc (
 
 					_r_config_setboolean (L"AlwaysOnTop", is_enable, NULL);
 
-					_r_menu_checkitem (GetMenu (_r_app_gethwnd ()), IDM_ALWAYSONTOP_CHK, 0, MF_BYCOMMAND, is_enable);
-
 					_r_wnd_top (_r_app_gethwnd (), is_enable);
 
 					break;
@@ -1893,8 +1472,6 @@ INT_PTR CALLBACK SettingsProc (
 
 					is_enable = _r_autorun_isenabled ();
 
-					_r_menu_checkitem (GetMenu (_r_app_gethwnd ()), IDM_LOADONSTARTUP_CHK, 0, MF_BYCOMMAND, is_enable);
-
 					_r_button_setcheck (hwnd, ctrl_id, is_enable);
 
 					break;
@@ -1906,8 +1483,6 @@ INT_PTR CALLBACK SettingsProc (
 
 					_r_config_setboolean (L"IsStartMinimized", is_enable, NULL);
 
-					_r_menu_checkitem (GetMenu (_r_app_gethwnd ()), IDM_STARTMINIMIZED_CHK, 0, MF_BYCOMMAND, is_enable);
-
 					break;
 				}
 
@@ -1916,8 +1491,6 @@ INT_PTR CALLBACK SettingsProc (
 					BOOLEAN is_enable = _r_button_ischecked (hwnd, ctrl_id);
 
 					_r_config_setboolean (L"IsShowReductConfirmation", is_enable, NULL);
-
-					_r_menu_checkitem (GetMenu (_r_app_gethwnd ()), IDM_REDUCTCONFIRMATION_CHK, 0, MF_BYCOMMAND, is_enable);
 
 					break;
 				}
@@ -1930,8 +1503,6 @@ INT_PTR CALLBACK SettingsProc (
 
 					is_enable = _r_skipuac_isenabled ();
 
-					_r_menu_checkitem (GetMenu (_r_app_gethwnd ()), IDM_SKIPUACWARNING_CHK, 0, MF_BYCOMMAND, is_enable);
-
 					_r_button_setcheck (hwnd, ctrl_id, is_enable);
 
 					break;
@@ -1943,9 +1514,18 @@ INT_PTR CALLBACK SettingsProc (
 
 					_r_update_enable (is_enable);
 
-					is_enable = _r_update_isenabled (FALSE);
+					break;
+				}
 
-					_r_menu_checkitem (GetMenu (_r_app_gethwnd ()), IDM_CHECKUPDATES_CHK, 0, MF_BYCOMMAND, is_enable);
+				case IDC_USEDARKTHEME_CHK:
+				{
+					BOOLEAN is_enable = _r_button_ischecked (hwnd, ctrl_id);
+					HWND hsettings = _r_settings_getwindow ();
+
+					_r_theme_enable (_r_app_gethwnd (), is_enable);
+
+					if (hsettings)
+						_r_theme_initialize (hsettings, is_enable);
 
 					break;
 				}
@@ -2038,53 +1618,6 @@ INT_PTR CALLBACK SettingsProc (
 					break;
 				}
 
-				case IDC_TRAYUSETRANSPARENCY_CHK:
-				case IDC_TRAYSHOWBORDER_CHK:
-				case IDC_TRAYROUNDCORNERS_CHK:
-				case IDC_TRAYCHANGEBG_CHK:
-				case IDC_TRAYUSEANTIALIASING_CHK:
-				{
-					BOOLEAN is_enabled = _r_button_ischecked (hwnd, ctrl_id);
-
-					switch (ctrl_id)
-					{
-						case IDC_TRAYUSETRANSPARENCY_CHK:
-						{
-							_r_config_setboolean (L"TrayUseTransparency", is_enabled, NULL);
-							break;
-						}
-
-						case IDC_TRAYSHOWBORDER_CHK:
-						{
-							_r_config_setboolean (L"TrayShowBorder", is_enabled, NULL);
-							break;
-						}
-
-						case IDC_TRAYROUNDCORNERS_CHK:
-						{
-							_r_config_setboolean (L"TrayRoundCorners", is_enabled, NULL);
-							break;
-						}
-
-						case IDC_TRAYCHANGEBG_CHK:
-						{
-							_r_config_setboolean (L"TrayChangeBg", is_enabled, NULL);
-							break;
-						}
-
-						case IDC_TRAYUSEANTIALIASING_CHK:
-						{
-							_r_config_setboolean (L"TrayUseAntialiasing", is_enabled, NULL);
-							break;
-						}
-					}
-
-					_app_iconinit (_r_dc_gettaskbardpi ());
-					_app_iconredraw (_r_app_gethwnd ());
-
-					break;
-				}
-
 				case IDC_TRAYACTIONSC:
 				{
 					if (notify_code == CBN_SELCHANGE)
@@ -2110,35 +1643,6 @@ INT_PTR CALLBACK SettingsProc (
 				case IDC_NOTIFICATIONSOUND_CHK:
 				{
 					_r_config_setboolean (L"IsNotificationsSound", _r_button_ischecked (hwnd, ctrl_id), NULL);
-					break;
-				}
-
-				case IDC_FONT:
-				{
-					CHOOSEFONT cf = {0};
-					LOGFONT logfont;
-					LONG dpi_value;
-
-					cf.lStructSize = sizeof (CHOOSEFONT);
-					cf.hwndOwner = hwnd;
-					cf.Flags = CF_INITTOLOGFONTSTRUCT | CF_FORCEFONTEXIST | CF_SCREENFONTS;
-
-					dpi_value = _r_dc_gettaskbardpi ();
-
-					_app_fontinit (&logfont, dpi_value);
-
-					cf.lpLogFont = &logfont;
-
-					if (ChooseFontW (&cf))
-					{
-						_r_config_setfont (L"TrayFont", &logfont, dpi_value, NULL);
-
-						_app_setfontcontrol (hwnd, IDC_FONT, &logfont, dpi_value);
-
-						_app_iconinit (dpi_value);
-						_app_iconredraw (_r_app_gethwnd ());
-					}
-
 					break;
 				}
 
@@ -2292,9 +1796,7 @@ VOID _app_initialize (
 	// settings
 	_r_settings_addpage (IDD_SETTINGS_GENERAL, IDS_SETTINGS_GENERAL);
 	_r_settings_addpage (IDD_SETTINGS_MEMORY, IDS_SETTINGS_MEMORY);
-	_r_settings_addpage (IDD_SETTINGS_APPEARANCE, IDS_SETTINGS_APPEARANCE);
 	_r_settings_addpage (IDD_SETTINGS_TRAY, IDS_SETTINGS_TRAY);
-	_r_settings_addpage (IDD_SETTINGS_ADVANCED, IDS_TITLE_ADVANCED);
 }
 
 INT_PTR CALLBACK DlgProc (
@@ -2351,24 +1853,6 @@ INT_PTR CALLBACK DlgProc (
 
 		case RM_INITIALIZE:
 		{
-			HMENU hmenu;
-
-			hmenu = GetMenu (hwnd);
-
-			if (hmenu)
-			{
-				_r_menu_checkitem (hmenu, IDM_ALWAYSONTOP_CHK, 0, MF_BYCOMMAND, _r_config_getboolean (L"AlwaysOnTop", FALSE, NULL));
-				_r_menu_checkitem (hmenu, IDM_USEDARKTHEME, 0, MF_BYCOMMAND, _r_theme_isenabled ());
-				_r_menu_checkitem (hmenu, IDM_LOADONSTARTUP_CHK, 0, MF_BYCOMMAND, _r_autorun_isenabled ());
-				_r_menu_checkitem (hmenu, IDM_STARTMINIMIZED_CHK, 0, MF_BYCOMMAND, _r_config_getboolean (L"IsStartMinimized", FALSE, NULL));
-				_r_menu_checkitem (hmenu, IDM_REDUCTCONFIRMATION_CHK, 0, MF_BYCOMMAND, _r_config_getboolean (L"IsShowReductConfirmation", TRUE, NULL));
-				_r_menu_checkitem (hmenu, IDM_SKIPUACWARNING_CHK, 0, MF_BYCOMMAND, _r_skipuac_isenabled ());
-				_r_menu_checkitem (hmenu, IDM_CHECKUPDATES_CHK, 0, MF_BYCOMMAND, _r_update_isenabled (FALSE));
-
-				if (!_r_sys_iselevated ())
-					_r_menu_enableitem (hmenu, IDM_SKIPUACWARNING_CHK, FALSE, FALSE);
-			}
-
 			_app_iconinit (_r_dc_gettaskbardpi ());
 
 			_r_tray_create (hwnd, &GUID_TrayIcon, RM_TRAYICON, _app_iconcreate (MAXULONG), _r_app_getname (), FALSE);
@@ -2407,20 +1891,10 @@ INT_PTR CALLBACK DlgProc (
 			if (hmenu)
 			{
 				_r_menu_setitemtext (hmenu, 0, TRUE, _r_locale_getstring (IDS_FILE));
-				_r_menu_setitemtext (hmenu, 1, TRUE, _r_locale_getstring (IDS_VIEW));
-				_r_menu_setitemtext (hmenu, 2, TRUE, _r_locale_getstring (IDS_SETTINGS));
-				_r_menu_setitemtext (hmenu, 3, TRUE, _r_locale_getstring (IDS_HELP));
+				_r_menu_setitemtext (hmenu, 1, TRUE, _r_locale_getstring (IDS_HELP));
 
 				_r_menu_setitemtextformat (hmenu, IDM_SETTINGS, FALSE, L"%s...\tF2", _r_locale_getstring (IDS_SETTINGS));
 				_r_menu_setitemtext (hmenu, IDM_EXIT, FALSE, _r_locale_getstring (IDS_EXIT));
-				_r_menu_setitemtext (hmenu, IDM_ALWAYSONTOP_CHK, FALSE, _r_locale_getstring (IDS_ALWAYSONTOP_CHK));
-				_r_menu_setitemtext (hmenu, IDM_LOADONSTARTUP_CHK, FALSE, _r_locale_getstring (IDS_LOADONSTARTUP_CHK));
-				_r_menu_setitemtext (hmenu, IDM_USEDARKTHEME, FALSE, _r_locale_getstring (IDS_USEDARKTHEME));
-				_r_menu_setitemtext (hmenu, IDM_STARTMINIMIZED_CHK, FALSE, _r_locale_getstring (IDS_STARTMINIMIZED_CHK));
-				_r_menu_setitemtext (hmenu, IDM_REDUCTCONFIRMATION_CHK, FALSE, _r_locale_getstring (IDS_REDUCTCONFIRMATION_CHK));
-				_r_menu_setitemtext (hmenu, IDM_SKIPUACWARNING_CHK, FALSE, _r_locale_getstring (IDS_SKIPUACWARNING_CHK));
-				_r_menu_setitemtext (hmenu, IDM_CHECKUPDATES_CHK, FALSE, _r_locale_getstring (IDS_CHECKUPDATES_CHK));
-				_r_menu_setitemtextformat (GetSubMenu (hmenu, LANG_SUBMENU), LANG_MENU, TRUE, L"%s (Language)", _r_locale_getstring (IDS_LANGUAGE));
 				_r_menu_setitemtext (hmenu, IDM_WEBSITE, FALSE, _r_locale_getstring (IDS_WEBSITE));
 				_r_menu_setitemtext (hmenu, IDM_CHECKUPDATES, FALSE, _r_locale_getstring (IDS_CHECKUPDATES));
 				_r_menu_setitemtextformat (hmenu, IDM_ABOUT, FALSE, L"%s\tF1", _r_locale_getstring (IDS_ABOUT));
@@ -2439,10 +1913,6 @@ INT_PTR CALLBACK DlgProc (
 
 			// configure button
 			_r_ctrl_setstring (hwnd, IDC_CLEAN, _r_locale_getstring (IDS_CLEAN));
-
-			// enum localizations
-			if (hmenu)
-				_r_locale_enum (GetSubMenu (hmenu, LANG_SUBMENU), LANG_MENU, IDX_LANGUAGE);
 
 			break;
 		}
@@ -2499,70 +1969,6 @@ INT_PTR CALLBACK DlgProc (
 
 			switch (nmlp->code)
 			{
-				case BCN_DROPDOWN:
-				{
-					R_RECTANGLE rectangle;
-					WCHAR buffer[0x100];
-					RECT rect;
-					HMENU hmenu;
-
-					hmenu = CreatePopupMenu ();
-
-					if (!hmenu)
-						break;
-
-					_r_menu_additem (hmenu, IDM_CLEAN_WORKINGSET, _r_locale_getstring (IDS_MEMREGION_WORKINGSET));
-					_r_menu_additem (hmenu, IDM_CLEAN_SYSTEMFILECACHE, _r_locale_getstring (IDS_MEMREGION_SYSTEMFILECACHE));
-					_r_menu_additem (hmenu, IDM_CLEAN_MODIFIEDFILECACHE, _r_locale_getstring (IDS_MEMREGION_MODIFIEDFILECACHE));
-
-					_r_str_printf (buffer, RTL_NUMBER_OF (buffer), L"%s*", _r_locale_getstring (IDS_MEMREGION_MODIFIEDLIST));
-					_r_menu_additem (hmenu, IDM_CLEAN_MODIFIEDLIST, buffer);
-
-					_r_str_printf (buffer, RTL_NUMBER_OF (buffer), L"%s*", _r_locale_getstring (IDS_MEMREGION_STANDBYLIST));
-					_r_menu_additem (hmenu, IDM_CLEAN_STANDBYLIST, buffer);
-
-					_r_menu_additem (hmenu, IDM_CLEAN_STANDBYLISTPRIORITY0, _r_locale_getstring (IDS_MEMREGION_STANDBYLISTPRIORITY0));
-
-					_r_str_printf (buffer, RTL_NUMBER_OF (buffer), L"%s (win8.1+)", _r_locale_getstring (IDS_MEMREGION_REGISTRYCACHE));
-					_r_menu_additem (hmenu, IDM_CLEAN_REGISTRYCACHE, buffer);
-
-					_r_str_printf (buffer, RTL_NUMBER_OF (buffer), L"%s (win10+)", _r_locale_getstring (IDS_MEMREGION_COMBINEMEMORYLISTS));
-					_r_menu_additem (hmenu, IDM_CLEAN_COMBINEMEMORYLISTS, buffer);
-
-					if (!_r_sys_iselevated ())
-					{
-						_r_menu_enableitem (hmenu, IDM_CLEAN_WORKINGSET, FALSE, FALSE);
-						_r_menu_enableitem (hmenu, IDM_CLEAN_SYSTEMFILECACHE, FALSE, FALSE);
-						_r_menu_enableitem (hmenu, IDM_CLEAN_MODIFIEDFILECACHE, FALSE, FALSE);
-						_r_menu_enableitem (hmenu, IDM_CLEAN_MODIFIEDLIST, FALSE, FALSE);
-						_r_menu_enableitem (hmenu, IDM_CLEAN_STANDBYLIST, FALSE, FALSE);
-						_r_menu_enableitem (hmenu, IDM_CLEAN_STANDBYLISTPRIORITY0, FALSE, FALSE);
-						_r_menu_enableitem (hmenu, IDM_CLEAN_REGISTRYCACHE, FALSE, FALSE);
-						_r_menu_enableitem (hmenu, IDM_CLEAN_COMBINEMEMORYLISTS, FALSE, FALSE);
-					}
-
-					if (_r_sys_isosversionlower (WINDOWS_8_1))
-						_r_menu_enableitem (hmenu, IDM_CLEAN_REGISTRYCACHE, FALSE, FALSE);
-
-					if (_r_sys_isosversionlower (WINDOWS_10))
-						_r_menu_enableitem (hmenu, IDM_CLEAN_COMBINEMEMORYLISTS, FALSE, FALSE);
-
-					if (GetClientRect (nmlp->hwndFrom, &rect))
-					{
-						ClientToScreen (nmlp->hwndFrom, (PPOINT)&rect);
-
-						_r_wnd_recttorectangle (&rectangle, &rect);
-						_r_wnd_adjustrectangletoworkingarea (nmlp->hwndFrom, &rectangle);
-						_r_wnd_rectangletorect (&rect, &rectangle);
-
-						_r_menu_popup (hmenu, hwnd, (PPOINT)&rect, 0);
-					}
-
-					DestroyMenu (hmenu);
-
-					break;
-				}
-
 				case NM_CUSTOMDRAW:
 				{
 					LPNMLVCUSTOMDRAW lpnmlv = (LPNMLVCUSTOMDRAW)lparam;
@@ -2586,13 +1992,13 @@ INT_PTR CALLBACK DlgProc (
 
 							if (value >= _app_getdangervalue ())
 							{
-								lpnmlv->clrText = _r_config_getulong (L"TrayColorDanger", TRAY_COLOR_DANGER, NULL);
+								lpnmlv->clrText = TRAY_COLOR_DANGER;
 
 								result = (CDRF_NOTIFYPOSTPAINT | CDRF_NEWFONT);
 							}
 							else if (value >= _app_getwarningvalue ())
 							{
-								lpnmlv->clrText = _r_config_getulong (L"TrayColorWarning", TRAY_COLOR_WARNING, NULL);
+								lpnmlv->clrText = TRAY_COLOR_WARNING;
 
 								result = (CDRF_NOTIFYPOSTPAINT | CDRF_NEWFONT);
 							}
@@ -2665,8 +2071,7 @@ INT_PTR CALLBACK DlgProc (
 
 				case WM_CONTEXTMENU:
 				{
-					HMENU hmenu, hsubmenu, hsubmenu_interval, hsubmenu_limit, hsubmenu_region;
-					ULONG mask;
+					HMENU hmenu, hsubmenu;
 
 					SetForegroundWindow (hwnd); // don't touch
 
@@ -2678,98 +2083,18 @@ INT_PTR CALLBACK DlgProc (
 					hsubmenu = GetSubMenu (hmenu, 0);
 
 					if (!hsubmenu)
+					{
+						DestroyMenu (hmenu);
 						break;
-
-					hsubmenu_region = GetSubMenu (hsubmenu, TRAY_SUBMENU_1);
-					hsubmenu_limit = GetSubMenu (hsubmenu, TRAY_SUBMENU_2);
-					hsubmenu_interval = GetSubMenu (hsubmenu, TRAY_SUBMENU_3);
+					}
 
 					// localize
 					_r_menu_setitemtext (hsubmenu, IDM_TRAY_SHOW, FALSE, _r_locale_getstring (IDS_TRAY_SHOW));
 					_r_menu_setitemtextformat (hsubmenu, IDM_TRAY_CLEAN, FALSE, L"%s...", _r_locale_getstring (IDS_CLEAN));
-					_r_menu_setitemtext (hsubmenu, TRAY_SUBMENU_1, TRUE, _r_locale_getstring (IDS_TRAY_POPUP_1));
-					_r_menu_setitemtext (hsubmenu, TRAY_SUBMENU_2, TRUE, _r_locale_getstring (IDS_TRAY_POPUP_2));
-					_r_menu_setitemtext (hsubmenu, TRAY_SUBMENU_3, TRUE, _r_locale_getstring (IDS_TRAY_POPUP_3));
 					_r_menu_setitemtextformat (hsubmenu, IDM_TRAY_SETTINGS, FALSE, L"%s...", _r_locale_getstring (IDS_SETTINGS));
-					_r_menu_setitemtext (hsubmenu, IDM_TRAY_WEBSITE, FALSE, _r_locale_getstring (IDS_WEBSITE));
-					_r_menu_setitemtext (hsubmenu, IDM_TRAY_ABOUT, FALSE, _r_locale_getstring (IDS_ABOUT));
 					_r_menu_setitemtext (hsubmenu, IDM_TRAY_EXIT, FALSE, _r_locale_getstring (IDS_EXIT));
 
-					// configure submenu #1
-					if (hsubmenu_region)
-					{
-						mask = _r_config_getulong (L"ReductMask2", REDUCT_MASK_DEFAULT, NULL);
-
-						_r_menu_setitemtext (hsubmenu_region, IDM_WORKINGSET_CHK, FALSE, _r_locale_getstring (IDS_MEMREGION_WORKINGSET));
-						_r_menu_setitemtext (hsubmenu_region, IDM_SYSTEMFILECACHE_CHK, FALSE, _r_locale_getstring (IDS_MEMREGION_SYSTEMFILECACHE));
-						_r_menu_setitemtext (hsubmenu_region, IDM_MODIFIEDFILECACHE_CHK, FALSE, _r_locale_getstring (IDS_MEMREGION_MODIFIEDFILECACHE));
-						_r_menu_setitemtextformat (hsubmenu_region, IDM_MODIFIEDLIST_CHK, FALSE, L"%s*", _r_locale_getstring (IDS_MEMREGION_MODIFIEDLIST));
-						_r_menu_setitemtextformat (hsubmenu_region, IDM_STANDBYLIST_CHK, FALSE, L"%s*", _r_locale_getstring (IDS_MEMREGION_STANDBYLIST));
-						_r_menu_setitemtext (hsubmenu_region, IDM_STANDBYLISTPRIORITY0_CHK, FALSE, _r_locale_getstring (IDS_MEMREGION_STANDBYLISTPRIORITY0));
-						_r_menu_setitemtextformat (hsubmenu_region, IDM_REGISTRYCACHE_CHK, FALSE, L"%s (win8.1+)", _r_locale_getstring (IDS_MEMREGION_REGISTRYCACHE));
-						_r_menu_setitemtextformat (hsubmenu_region, IDM_COMBINEMEMORYLISTS_CHK, FALSE, L"%s (win10+)", _r_locale_getstring (IDS_MEMREGION_COMBINEMEMORYLISTS));
-
-						_r_menu_checkitem (hsubmenu_region, IDM_WORKINGSET_CHK, 0, MF_BYCOMMAND, (mask & REDUCT_WORKINGSET) == REDUCT_WORKINGSET);
-						_r_menu_checkitem (hsubmenu_region, IDM_SYSTEMFILECACHE_CHK, 0, MF_BYCOMMAND, (mask & REDUCT_SYSTEMFILECACHE) == REDUCT_SYSTEMFILECACHE);
-						_r_menu_checkitem (hsubmenu_region, IDM_MODIFIEDLIST_CHK, 0, MF_BYCOMMAND, (mask & REDUCT_MODIFIEDLIST) == REDUCT_MODIFIEDLIST);
-						_r_menu_checkitem (hsubmenu_region, IDM_STANDBYLIST_CHK, 0, MF_BYCOMMAND, (mask & REDUCT_STANDBYLIST) == REDUCT_STANDBYLIST);
-						_r_menu_checkitem (hsubmenu_region, IDM_STANDBYLISTPRIORITY0_CHK, 0, MF_BYCOMMAND, (mask & REDUCT_STANDBYPRIORITY0LIST) == REDUCT_STANDBYPRIORITY0LIST);
-						_r_menu_checkitem (hsubmenu_region, IDM_MODIFIEDFILECACHE_CHK, 0, MF_BYCOMMAND, (mask & REDUCT_MODIFIEDFILECACHE) == REDUCT_MODIFIEDFILECACHE);
-						_r_menu_checkitem (hsubmenu_region, IDM_REGISTRYCACHE_CHK, 0, MF_BYCOMMAND, (mask & REDUCT_REGISTRYCACHE) == REDUCT_REGISTRYCACHE);
-						_r_menu_checkitem (hsubmenu_region, IDM_COMBINEMEMORYLISTS_CHK, 0, MF_BYCOMMAND, (mask & REDUCT_COMBINEMEMORYLISTS) == REDUCT_COMBINEMEMORYLISTS);
-
-						if (!_r_sys_iselevated ())
-						{
-							_r_menu_enableitem (hsubmenu_region, IDM_WORKINGSET_CHK, FALSE, FALSE);
-							_r_menu_enableitem (hsubmenu_region, IDM_SYSTEMFILECACHE_CHK, FALSE, FALSE);
-							_r_menu_enableitem (hsubmenu_region, IDM_MODIFIEDFILECACHE_CHK, FALSE, FALSE);
-							_r_menu_enableitem (hsubmenu_region, IDM_MODIFIEDLIST_CHK, FALSE, FALSE);
-							_r_menu_enableitem (hsubmenu_region, IDM_STANDBYLIST_CHK, FALSE, FALSE);
-							_r_menu_enableitem (hsubmenu_region, IDM_STANDBYLISTPRIORITY0_CHK, FALSE, FALSE);
-							_r_menu_enableitem (hsubmenu_region, IDM_REGISTRYCACHE_CHK, FALSE, FALSE);
-							_r_menu_enableitem (hsubmenu_region, IDM_COMBINEMEMORYLISTS_CHK, FALSE, FALSE);
-						}
-
-						// flush registry cache (win8.1+)
-						if (_r_sys_isosversionlower (WINDOWS_8_1))
-							_r_menu_enableitem (hsubmenu_region, IDM_REGISTRYCACHE_CHK, FALSE, FALSE);
-
-						// combine memory lists (win10+)
-						if (_r_sys_isosversionlower (WINDOWS_10))
-							_r_menu_enableitem (hsubmenu_region, IDM_COMBINEMEMORYLISTS_CHK, FALSE, FALSE);
-					}
-
-					// configure submenu #2
-					if (hsubmenu_limit)
-					{
-						_app_generate_menu (
-							hsubmenu_limit,
-							IDX_TRAY_POPUP_1,
-							limits_arr,
-							RTL_NUMBER_OF (limits_arr),
-							L"%" TEXT (PR_ULONG) L"%%",
-							_app_getlimitvalue (),
-							99,
-							_r_config_getboolean (L"AutoreductEnable", FALSE, NULL)
-						);
-					}
-
-					// configure submenu #3
-					if (hsubmenu_interval)
-					{
-						_app_generate_menu (
-							hsubmenu_interval,
-							IDX_TRAY_POPUP_2,
-							intervals_arr,
-							RTL_NUMBER_OF (intervals_arr),
-							L"%" TEXT (PR_ULONG) L" min.",
-							_app_getintervalvalue (),
-							1440,
-							_r_config_getboolean (L"AutoreductIntervalEnable", FALSE, NULL)
-						);
-					}
-
-					_r_menu_popup (hsubmenu, hwnd, NULL, 0);
+					_r_menu_popup (hsubmenu, hwnd, NULL, TRUE);
 
 					DestroyMenu (hmenu);
 
@@ -2783,271 +2108,9 @@ INT_PTR CALLBACK DlgProc (
 		case WM_COMMAND:
 		{
 			INT ctrl_id = LOWORD (wparam);
-			INT notify_code = HIWORD (wparam);
-
-			if (notify_code == 0 && ctrl_id >= IDX_LANGUAGE && ctrl_id <= IDX_LANGUAGE + (INT)(INT_PTR)_r_locale_getcount () + 1)
-			{
-				HMENU hmenu, hsubmenu;
-
-				hmenu = GetMenu (hwnd);
-
-				if (hmenu)
-				{
-					hsubmenu = GetSubMenu (GetSubMenu (hmenu, LANG_SUBMENU), LANG_MENU);
-
-					if (hsubmenu)
-						_r_locale_apply (hsubmenu, ctrl_id, IDX_LANGUAGE);
-				}
-
-				return FALSE;
-			}
-			else if ((ctrl_id >= IDX_TRAY_POPUP_1 && ctrl_id <= IDX_TRAY_POPUP_1 + (INT)RTL_NUMBER_OF (limits_arr) - 1))
-			{
-				ULONG_PTR idx = (ULONG_PTR)(ctrl_id - IDX_TRAY_POPUP_1);
-
-				_r_config_setboolean (L"AutoreductEnable", TRUE, NULL);
-				_r_config_setlong (L"AutoreductValue", limits_arr[idx], NULL);
-
-				return FALSE;
-			}
-			else if ((ctrl_id >= IDX_TRAY_POPUP_2 && ctrl_id <= IDX_TRAY_POPUP_2 + (INT)RTL_NUMBER_OF (intervals_arr) - 1))
-			{
-				ULONG_PTR idx = (ULONG_PTR)(ctrl_id - IDX_TRAY_POPUP_2);
-
-				_r_config_setboolean (L"AutoreductIntervalEnable", TRUE, NULL);
-				_r_config_setlong (L"AutoreductIntervalValue", intervals_arr[idx], NULL);
-				_app_resetautoreductinterval ();
-
-				return FALSE;
-			}
 
 			switch (ctrl_id)
 			{
-				case IDM_ALWAYSONTOP_CHK:
-				{
-					BOOLEAN new_val = _r_config_invertboolean (L"AlwaysOnTop", FALSE, NULL);
-
-					_r_menu_checkitem (GetMenu (hwnd), ctrl_id, 0, MF_BYCOMMAND, new_val);
-
-					_r_wnd_top (hwnd, new_val);
-
-					break;
-				}
-
-				case IDM_STARTMINIMIZED_CHK:
-				{
-					BOOLEAN new_val = _r_config_invertboolean (L"IsStartMinimized", FALSE, NULL);
-
-					_r_menu_checkitem (GetMenu (hwnd), ctrl_id, 0, MF_BYCOMMAND, new_val);
-
-					break;
-				}
-
-				case IDM_REDUCTCONFIRMATION_CHK:
-				{
-					BOOLEAN new_val = _r_config_invertboolean (L"IsShowReductConfirmation", TRUE, NULL);
-
-					_r_menu_checkitem (GetMenu (hwnd), ctrl_id, 0, MF_BYCOMMAND, new_val);
-
-					break;
-				}
-
-				case IDM_LOADONSTARTUP_CHK:
-				{
-					_r_autorun_enable (hwnd, !_r_autorun_isenabled ());
-					_r_menu_checkitem (GetMenu (hwnd), ctrl_id, 0, MF_BYCOMMAND, _r_autorun_isenabled ());
-
-					break;
-				}
-
-				case IDM_USEDARKTHEME:
-				{
-					BOOLEAN is_enabled = !_r_theme_isenabled ();
-
-					_r_theme_enable (hwnd, is_enabled);
-					_r_menu_checkitem (GetMenu (hwnd), ctrl_id, 0, MF_BYCOMMAND, is_enabled);
-
-					break;
-				}
-
-				case IDM_SKIPUACWARNING_CHK:
-				{
-					_r_skipuac_enable (hwnd, !_r_skipuac_isenabled ());
-					_r_menu_checkitem (GetMenu (hwnd), ctrl_id, 0, MF_BYCOMMAND, _r_skipuac_isenabled ());
-
-					break;
-				}
-
-				case IDM_CHECKUPDATES_CHK:
-				{
-					BOOLEAN new_val = !_r_update_isenabled (FALSE);
-
-					_r_menu_checkitem (GetMenu (hwnd), ctrl_id, 0, MF_BYCOMMAND, new_val);
-					_r_update_enable (new_val);
-
-					break;
-				}
-
-				case IDM_WORKINGSET_CHK:
-				case IDM_SYSTEMFILECACHE_CHK:
-				case IDM_MODIFIEDFILECACHE_CHK:
-				case IDM_MODIFIEDLIST_CHK:
-				case IDM_STANDBYLIST_CHK:
-				case IDM_STANDBYLISTPRIORITY0_CHK:
-				case IDM_REGISTRYCACHE_CHK:
-				case IDM_COMBINEMEMORYLISTS_CHK:
-				{
-					ULONG mask, new_mask = 0;
-
-					mask = _r_config_getulong (L"ReductMask2", REDUCT_MASK_DEFAULT, NULL);
-
-					switch (ctrl_id)
-					{
-						case IDM_WORKINGSET_CHK:
-						{
-							new_mask = REDUCT_WORKINGSET;
-							break;
-						}
-
-						case IDM_SYSTEMFILECACHE_CHK:
-						{
-							new_mask = REDUCT_SYSTEMFILECACHE;
-							break;
-						}
-
-						case IDM_MODIFIEDFILECACHE_CHK:
-						{
-							new_mask = REDUCT_MODIFIEDFILECACHE;
-							break;
-						}
-
-						case IDM_MODIFIEDLIST_CHK:
-						{
-							new_mask = REDUCT_MODIFIEDLIST;
-							break;
-						}
-
-						case IDM_STANDBYLIST_CHK:
-						{
-							new_mask = REDUCT_STANDBYLIST;
-							break;
-						}
-
-						case IDM_STANDBYLISTPRIORITY0_CHK:
-						{
-							new_mask = REDUCT_STANDBYPRIORITY0LIST;
-							break;
-						}
-
-						case IDM_REGISTRYCACHE_CHK:
-						{
-							new_mask = REDUCT_REGISTRYCACHE;
-							break;
-						}
-
-						case IDM_COMBINEMEMORYLISTS_CHK:
-						{
-							new_mask = REDUCT_COMBINEMEMORYLISTS;
-							break;
-						}
-
-						default:
-						{
-							return FALSE;
-						}
-					}
-
-					if ((ctrl_id == IDM_STANDBYLIST_CHK && !(mask & REDUCT_STANDBYLIST)) || (ctrl_id == IDM_MODIFIEDLIST_CHK && !(mask & REDUCT_MODIFIEDLIST)))
-					{
-						if (!_r_show_confirmmessage (hwnd, _r_locale_getstring (IDS_QUESTION_WARNING), NULL, L"IsShowWarningConfirmation", FALSE))
-							return FALSE;
-					}
-
-					_r_config_setulong (L"ReductMask2", (mask & new_mask) != 0 ? (mask & ~new_mask) : (mask | new_mask), NULL);
-
-					break;
-				}
-
-				case IDM_CLEAN_WORKINGSET:
-				case IDM_CLEAN_SYSTEMFILECACHE:
-				case IDM_CLEAN_MODIFIEDFILECACHE:
-				case IDM_CLEAN_MODIFIEDLIST:
-				case IDM_CLEAN_STANDBYLIST:
-				case IDM_CLEAN_STANDBYLISTPRIORITY0:
-				case IDM_CLEAN_REGISTRYCACHE:
-				case IDM_CLEAN_COMBINEMEMORYLISTS:
-				{
-					switch (ctrl_id)
-					{
-						case IDM_CLEAN_WORKINGSET:
-						{
-							_app_memoryclean (hwnd, SOURCE_MANUAL, REDUCT_WORKINGSET);
-							break;
-						}
-
-						case IDM_CLEAN_SYSTEMFILECACHE:
-						{
-							_app_memoryclean (hwnd, SOURCE_MANUAL, REDUCT_SYSTEMFILECACHE);
-							break;
-						}
-
-						case IDM_CLEAN_MODIFIEDFILECACHE:
-						{
-							_app_memoryclean (hwnd, SOURCE_MANUAL, REDUCT_MODIFIEDFILECACHE);
-							break;
-						}
-
-						case IDM_CLEAN_MODIFIEDLIST:
-						{
-							_app_memoryclean (hwnd, SOURCE_MANUAL, REDUCT_MODIFIEDLIST);
-							break;
-						}
-
-						case IDM_CLEAN_STANDBYLIST:
-						{
-							_app_memoryclean (hwnd, SOURCE_MANUAL, REDUCT_STANDBYLIST);
-							break;
-						}
-
-						case IDM_CLEAN_STANDBYLISTPRIORITY0:
-						{
-							_app_memoryclean (hwnd, SOURCE_MANUAL, REDUCT_STANDBYPRIORITY0LIST);
-							break;
-						}
-
-						case IDM_CLEAN_REGISTRYCACHE:
-						{
-							_app_memoryclean (hwnd, SOURCE_MANUAL, REDUCT_REGISTRYCACHE);
-							break;
-						}
-
-						case IDM_CLEAN_COMBINEMEMORYLISTS:
-						{
-							_app_memoryclean (hwnd, SOURCE_MANUAL, REDUCT_COMBINEMEMORYLISTS);
-							break;
-						}
-
-						default:
-						{
-							return FALSE;
-						}
-					}
-
-					break;
-				}
-
-				case IDM_TRAY_DISABLE_1:
-				{
-					_r_config_setboolean (L"AutoreductEnable", FALSE, NULL);
-					break;
-				}
-
-				case IDM_TRAY_DISABLE_2:
-				{
-					_r_config_setboolean (L"AutoreductIntervalEnable", FALSE, NULL);
-					break;
-				}
-
 				case IDM_SETTINGS:
 				case IDM_TRAY_SETTINGS:
 				{
@@ -3093,7 +2156,6 @@ INT_PTR CALLBACK DlgProc (
 				}
 
 				case IDM_WEBSITE:
-				case IDM_TRAY_WEBSITE:
 				{
 					_r_shell_opendefault (_r_app_getwebsite_url ());
 					break;
@@ -3106,7 +2168,6 @@ INT_PTR CALLBACK DlgProc (
 				}
 
 				case IDM_ABOUT:
-				case IDM_TRAY_ABOUT:
 				{
 					_r_show_aboutmessage (hwnd);
 					break;
