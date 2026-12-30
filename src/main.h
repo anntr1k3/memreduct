@@ -4,6 +4,7 @@
 #pragma once
 
 #include "routine.h"
+#include "routine_compat.h"
 
 #include "resource.h"
 #include "app.h"
