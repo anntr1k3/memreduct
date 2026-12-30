@@ -148,6 +148,58 @@ ULONG _app_getintervalvalue ()
 	return _r_calc_clamp (_r_config_getulong (L"AutoreductIntervalValue", DEFAULT_AUTOREDUCTINTERVAL_VAL, NULL), 1, 1440);
 }
 
+ULONG _app_getcooldownvalue ()
+{
+	return _r_calc_clamp (_r_config_getulong (L"AutoreductCooldown", AUTOREDUCT_COOLDOWN, NULL), 5, 3600);
+}
+
+ULONG _app_getcommittedlimitvalue ()
+{
+	return _r_calc_clamp (_r_config_getulong (L"AutoreductCommittedValue", 90, NULL), 10, 100);
+}
+
+ULONG _app_getstandbylimitvalue ()
+{
+	return _r_calc_clamp (_r_config_getulong (L"AutoreductStandbyValue", 50, NULL), 10, 100);
+}
+
+static VOID _app_getextendedmemoryinfo (
+	_Out_opt_ PULONG committed_percent,
+	_Out_opt_ PULONG standby_percent
+)
+{
+	SYSTEM_BASIC_INFORMATION basic_info = {0};
+	SYSTEM_PERFORMANCE_INFORMATION perf_info = {0};
+	SYSTEM_MEMORY_LIST_INFORMATION mem_list = {0};
+
+	if (committed_percent)
+		*committed_percent = 0;
+
+	if (standby_percent)
+		*standby_percent = 0;
+
+	if (committed_percent)
+	{
+		if (NT_SUCCESS (NtQuerySystemInformation (SystemPerformanceInformation, &perf_info, sizeof (perf_info), NULL)) && perf_info.CommitLimit > 0)
+			*committed_percent = (ULONG)(((ULONG64)perf_info.CommittedPages * 100ULL) / (ULONG64)perf_info.CommitLimit);
+	}
+
+	if (standby_percent)
+	{
+		if (NT_SUCCESS (NtQuerySystemInformation (SystemBasicInformation, &basic_info, sizeof (basic_info), NULL)) &&
+			basic_info.NumberOfPhysicalPages > 0 &&
+			NT_SUCCESS (NtQuerySystemInformation (SystemMemoryListInformation, &mem_list, sizeof (mem_list), NULL)))
+		{
+			ULONG64 standby_pages = 0;
+
+			for (ULONG i = 0; i < 8; i++)
+				standby_pages += (ULONG64)mem_list.PageCountByPriority[i];
+
+			*standby_percent = (ULONG)((standby_pages * 100ULL) / (ULONG64)basic_info.NumberOfPhysicalPages);
+		}
+	}
+}
+
 static VOID _app_resetautoreductinterval ()
 {
 	autoreduct_interval_ready = QueryUnbiasedInterruptTime (&autoreduct_interval_start) != FALSE;
@@ -189,7 +241,7 @@ static BOOLEAN _app_isautoreductcooldowndue ()
 	if (!autoreduct_cooldown_ready || awake_time < autoreduct_cooldown_start)
 		return TRUE;
 
-	return (awake_time - autoreduct_cooldown_start) >= (AUTOREDUCT_COOLDOWN * ticks_per_second);
+	return (awake_time - autoreduct_cooldown_start) >= ((ULONG64)_app_getcooldownvalue () * ticks_per_second);
 }
 
 ULONG _app_getdangervalue ()
@@ -720,6 +772,97 @@ VOID _app_drawbackground (
 	SetBkColor (hdc, prev_clr);
 }
 
+VOID _app_drawbackground_withalpha (
+	_In_ HDC hdc,
+	_In_ COLORREF pen_clr,
+	_In_ COLORREF brush_clr,
+	_In_ LPCRECT rect,
+	_In_ BOOLEAN is_round
+)
+{
+	HGDIOBJ prev_brush, prev_pen;
+	COLORREF prev_clr;
+
+	prev_brush = SelectObject (hdc, GetStockObject (DC_BRUSH));
+	prev_pen = SelectObject (hdc, GetStockObject (DC_PEN));
+	prev_clr = SetBkColor (hdc, brush_clr);
+
+	SetDCPenColor (hdc, pen_clr);
+	SetDCBrushColor (hdc, brush_clr);
+
+	_r_dc_fillrect (hdc, rect, 0);
+
+	if (is_round)
+	{
+		RoundRect (hdc, rect->left, rect->top, rect->right, rect->bottom, rect->right >> 1, rect->bottom >> 1);
+	}
+	else
+	{
+		Rectangle (hdc, rect->left, rect->top, rect->right, rect->bottom);
+	}
+
+	SelectObject (hdc, prev_brush);
+	SelectObject (hdc, prev_pen);
+	SetBkColor (hdc, prev_clr);
+}
+
+// Calculated alpha from grayscale mask for smoother transparent / rounded tray icons (PR #271)
+VOID _app_setupalpha (
+	_Inout_ PDWORD bits_argb,
+	_In_ PDWORD bits_bw,
+	_In_ LONG bits_length
+)
+{
+	if (!bits_argb || !bits_bw || bits_length <= 0)
+		return;
+
+	while (bits_length-- > 0)
+	{
+		DWORD color = bits_bw[bits_length];
+		BYTE r = (BYTE)(color & 0xFF);
+		BYTE g = (BYTE)((color >> 8) & 0xFF);
+		BYTE b = (BYTE)((color >> 16) & 0xFF);
+		BYTE alpha;
+
+		if (r > g && r > b)
+			alpha = r;
+		else if (g > b)
+			alpha = g;
+		else
+			alpha = b;
+
+		if (alpha == 0xFF)
+		{
+			bits_argb[bits_length] |= 0xFF000000;
+			continue;
+		}
+
+		if (alpha == 0x00)
+		{
+			bits_argb[bits_length] = 0x01000000; // non-zero alpha keeps GDI mask transparent
+			continue;
+		}
+
+		color = bits_argb[bits_length];
+		r = (BYTE)(color & 0xFF);
+		g = (BYTE)((color >> 8) & 0xFF);
+		b = (BYTE)((color >> 16) & 0xFF);
+
+		{
+			FLOAT alpha_mlp = 255.0f / (FLOAT)alpha;
+			ULONG nr = (ULONG)((FLOAT)r * alpha_mlp);
+			ULONG ng = (ULONG)((FLOAT)g * alpha_mlp);
+			ULONG nb = (ULONG)((FLOAT)b * alpha_mlp);
+
+			if (nr > 255) nr = 255;
+			if (ng > 255) ng = 255;
+			if (nb > 255) nb = 255;
+
+			bits_argb[bits_length] = ((DWORD)alpha << 24) | ((DWORD)nb << 16) | ((DWORD)ng << 8) | (DWORD)nr;
+		}
+	}
+}
+
 HICON _app_iconcreate (
 	_In_opt_ ULONG percent
 )
@@ -777,7 +920,14 @@ HICON _app_iconcreate (
 	prev_font = SelectObject (config.hdc, config.hfont);
 	prev_mode = SetBkMode (config.hdc, TRANSPARENT);
 
-	_app_drawbackground (config.hdc, bg_color, is_border ? text_color : bg_color, is_transparent ? text_color : bg_color, &config.icon_size, is_round);
+	if (is_transparent || is_round)
+	{
+		_app_drawbackground_withalpha (config.hdc, is_border ? text_color : bg_color, is_transparent ? TRAY_COLOR_BLACK : bg_color, &config.icon_size, is_round);
+	}
+	else
+	{
+		_app_drawbackground (config.hdc, bg_color, is_border ? text_color : bg_color, bg_color, &config.icon_size, FALSE);
+	}
 
 	_r_dc_drawtext (NULL, config.hdc, &sr, &config.icon_size, 0, 0, DT_VCENTER | DT_CENTER | DT_SINGLELINE | DT_NOCLIP | DT_NOPREFIX, text_color);
 
@@ -786,19 +936,45 @@ HICON _app_iconcreate (
 	SelectObject (config.hdc, prev_font);
 	SelectObject (config.hdc, prev_bmp);
 
-	// draw mask device context
-	prev_bmp = SelectObject (config.hdc_mask, config.hbitmap_mask);
-	prev_font = SelectObject (config.hdc_mask, config.hfont);
-	prev_mode = SetBkMode (config.hdc_mask, TRANSPARENT);
+	if ((is_transparent || is_round) && config.hbitmap_alpha && config.dwbits_icon_argb && config.dwbits_icon_bw)
+	{
+		prev_bmp = SelectObject (config.hdc_mask, config.hbitmap_alpha);
+		prev_font = SelectObject (config.hdc_mask, config.hfont);
+		prev_mode = SetBkMode (config.hdc_mask, TRANSPARENT);
 
-	_app_drawbackground (config.hdc_mask, TRAY_COLOR_WHITE, is_border ? TRAY_COLOR_BLACK : TRAY_COLOR_WHITE, is_transparent ? TRAY_COLOR_WHITE : TRAY_COLOR_BLACK, &config.icon_size, is_round);
+		if (is_transparent)
+		{
+			_app_drawbackground_withalpha (config.hdc_mask, is_border ? TRAY_COLOR_WHITE : TRAY_COLOR_BLACK, TRAY_COLOR_BLACK, &config.icon_size, is_round);
+			_r_dc_drawtext (NULL, config.hdc_mask, &sr, &config.icon_size, 0, 0, DT_VCENTER | DT_CENTER | DT_SINGLELINE | DT_NOCLIP | DT_NOPREFIX, TRAY_COLOR_WHITE);
+		}
+		else
+		{
+			_app_drawbackground_withalpha (config.hdc_mask, TRAY_COLOR_WHITE, TRAY_COLOR_WHITE, &config.icon_size, is_round);
+		}
 
-	_r_dc_drawtext (NULL, config.hdc_mask, &sr, &config.icon_size, 0, 0, DT_VCENTER | DT_CENTER | DT_SINGLELINE | DT_NOCLIP | DT_NOPREFIX, TRAY_COLOR_BLACK);
+		SetBkMode (config.hdc_mask, prev_mode);
 
-	SetBkMode (config.hdc_mask, prev_mode);
+		SelectObject (config.hdc_mask, prev_font);
+		SelectObject (config.hdc_mask, prev_bmp);
 
-	SelectObject (config.hdc_mask, prev_bmp);
-	SelectObject (config.hdc_mask, prev_font);
+		_app_setupalpha (config.dwbits_icon_argb, config.dwbits_icon_bw, config.dwbits_icon_length);
+	}
+	else
+	{
+		// draw mask device context (opaque fallback)
+		prev_bmp = SelectObject (config.hdc_mask, config.hbitmap_mask);
+		prev_font = SelectObject (config.hdc_mask, config.hfont);
+		prev_mode = SetBkMode (config.hdc_mask, TRANSPARENT);
+
+		_app_drawbackground (config.hdc_mask, TRAY_COLOR_WHITE, is_border ? TRAY_COLOR_BLACK : TRAY_COLOR_WHITE, TRAY_COLOR_BLACK, &config.icon_size, is_round);
+
+		_r_dc_drawtext (NULL, config.hdc_mask, &sr, &config.icon_size, 0, 0, DT_VCENTER | DT_CENTER | DT_SINGLELINE | DT_NOCLIP | DT_NOPREFIX, TRAY_COLOR_BLACK);
+
+		SetBkMode (config.hdc_mask, prev_mode);
+
+		SelectObject (config.hdc_mask, prev_font);
+		SelectObject (config.hdc_mask, prev_bmp);
+	}
 
 	// create icon
 	ii.hbmMask = config.hbitmap_mask;
@@ -831,6 +1007,8 @@ VOID _app_updateinfo (
 	// autocleanup functional
 	if (is_autoclean && _r_sys_iselevated ())
 	{
+		ULONG clean_mask = 0;
+
 		if (_r_config_getboolean (L"AutoreductEnable", FALSE, NULL))
 		{
 			if (mem_info.physical_memory.percent >= _app_getlimitvalue ())
@@ -841,11 +1019,37 @@ VOID _app_updateinfo (
 			}
 		}
 
+		if (!is_clean)
+		{
+			BOOLEAN check_committed = _r_config_getboolean (L"AutoreductCommittedEnable", FALSE, NULL);
+			BOOLEAN check_standby = _r_config_getboolean (L"AutoreductStandbyEnable", FALSE, NULL);
+
+			if ((check_committed || check_standby) && _app_isautoreductcooldowndue ())
+			{
+				ULONG committed_pct = 0;
+				ULONG standby_pct = 0;
+
+				_app_getextendedmemoryinfo (check_committed ? &committed_pct : NULL, check_standby ? &standby_pct : NULL);
+
+				if (check_committed && committed_pct >= _app_getcommittedlimitvalue ())
+					is_clean = TRUE;
+
+				if (check_standby && standby_pct >= _app_getstandbylimitvalue ())
+				{
+					is_clean = TRUE;
+					clean_mask = _r_config_getulong (L"ReductMask2", REDUCT_MASK_DEFAULT, NULL) | REDUCT_STANDBYPRIORITY0LIST;
+
+					if (_r_config_getboolean (L"IsAllowStandbyListCleanup", FALSE, NULL))
+						clean_mask |= REDUCT_STANDBYLIST;
+				}
+			}
+		}
+
 		if (!is_clean && _r_config_getboolean (L"AutoreductIntervalEnable", FALSE, NULL))
 			is_clean = _app_isautoreductintervaldue ();
 
 		if (is_clean)
-			_app_memoryclean (hwnd, SOURCE_AUTO, 0);
+			_app_memoryclean (hwnd, SOURCE_AUTO, clean_mask);
 	}
 
 	// check previous percent to prevent icon redraw
@@ -959,8 +1163,13 @@ VOID _app_icondestroy ()
 	}
 
 	SAFE_DELETE_OBJECT (config.hbitmap_mask);
+	SAFE_DELETE_OBJECT (config.hbitmap_alpha);
 	SAFE_DELETE_OBJECT (config.hbitmap);
 	SAFE_DELETE_OBJECT (config.hfont);
+
+	config.dwbits_icon_argb = NULL;
+	config.dwbits_icon_bw = NULL;
+	config.dwbits_icon_length = 0;
 
 	SAFE_DELETE_DC (config.hdc_mask);
 	SAFE_DELETE_DC (config.hdc);
@@ -971,12 +1180,16 @@ VOID _app_iconinit (
 )
 {
 	LOGFONT logfont;
-	PVOID bits;
 	HDC hdc;
 
 	SAFE_DELETE_OBJECT (config.hbitmap_mask);
+	SAFE_DELETE_OBJECT (config.hbitmap_alpha);
 	SAFE_DELETE_OBJECT (config.hbitmap);
 	SAFE_DELETE_OBJECT (config.hfont);
+
+	config.dwbits_icon_argb = NULL;
+	config.dwbits_icon_bw = NULL;
+	config.dwbits_icon_length = 0;
 
 	SAFE_DELETE_DC (config.hdc_mask);
 	SAFE_DELETE_DC (config.hdc);
@@ -999,8 +1212,10 @@ VOID _app_iconinit (
 	config.hdc_mask = CreateCompatibleDC (hdc);
 
 	// init bitmap
-	config.hbitmap = _r_dc_createbitmap (hdc, config.icon_size.right, config.icon_size.bottom, &bits);
+	config.hbitmap = _r_dc_createbitmap (hdc, config.icon_size.right, config.icon_size.bottom, (PVOID_PTR)&config.dwbits_icon_argb);
+	config.hbitmap_alpha = _r_dc_createbitmap (hdc, config.icon_size.right, config.icon_size.bottom, (PVOID_PTR)&config.dwbits_icon_bw);
 	config.hbitmap_mask = CreateBitmap (config.icon_size.right, config.icon_size.bottom, 1, 1, NULL);
+	config.dwbits_icon_length = config.icon_size.right * config.icon_size.bottom;
 
 	ReleaseDC (NULL, hdc);
 }
@@ -1205,6 +1420,28 @@ INT_PTR CALLBACK SettingsProc (
 					_r_button_setcheck (hwnd, IDC_ALLOWSTANDBYLISTCLEANUP_CHK, _r_config_getboolean (L"IsAllowStandbyListCleanup", FALSE, NULL));
 					_r_button_setcheck (hwnd, IDC_LOGRESULTS_CHK, _r_config_getboolean (L"LogCleanResults", FALSE, NULL));
 
+					if (!_r_sys_iselevated ())
+					{
+						_r_ctrl_enable (hwnd, IDC_AUTOREDUCTCOOLDOWN_CTRL, FALSE);
+						_r_ctrl_enable (hwnd, IDC_AUTOREDUCTCOOLDOWN, FALSE);
+						_r_ctrl_enable (hwnd, IDC_AUTOREDUCTCOMMITTED_CHK, FALSE);
+						_r_ctrl_enable (hwnd, IDC_AUTOREDUCTSTANDBY_CHK, FALSE);
+					}
+
+					_r_updown_setrange (hwnd, IDC_AUTOREDUCTCOOLDOWN, 5, 3600);
+					_r_updown_setvalue (hwnd, IDC_AUTOREDUCTCOOLDOWN, _app_getcooldownvalue ());
+
+					_r_button_setcheck (hwnd, IDC_AUTOREDUCTCOMMITTED_CHK, _r_config_getboolean (L"AutoreductCommittedEnable", FALSE, NULL));
+					_r_updown_setrange (hwnd, IDC_AUTOREDUCTCOMMITTEDVALUE, 10, 100);
+					_r_updown_setvalue (hwnd, IDC_AUTOREDUCTCOMMITTEDVALUE, _app_getcommittedlimitvalue ());
+
+					_r_button_setcheck (hwnd, IDC_AUTOREDUCTSTANDBY_CHK, _r_config_getboolean (L"AutoreductStandbyEnable", FALSE, NULL));
+					_r_updown_setrange (hwnd, IDC_AUTOREDUCTSTANDBYVALUE, 10, 100);
+					_r_updown_setvalue (hwnd, IDC_AUTOREDUCTSTANDBYVALUE, _app_getstandbylimitvalue ());
+
+					_r_wnd_sendcommand (hwnd, IDC_AUTOREDUCTCOMMITTED_CHK, 0);
+					_r_wnd_sendcommand (hwnd, IDC_AUTOREDUCTSTANDBY_CHK, 0);
+
 					break;
 				}
 			}
@@ -1322,6 +1559,11 @@ INT_PTR CALLBACK SettingsProc (
 				{
 					_r_ctrl_setstring (hwnd, IDC_ALLOWSTANDBYLISTCLEANUP_CHK, _r_locale_getstring (IDS_ALLOWSTANDBYLISTCLEANUP_CHK));
 					_r_ctrl_setstring (hwnd, IDC_LOGRESULTS_CHK, _r_locale_getstring (IDS_LOGRESULTS_CHK));
+
+					_r_ctrl_setstringformat (hwnd, IDC_TITLE_ADVANCED_AUTO, L"%s:", _r_locale_getstring (IDS_TITLE_ADVANCED_AUTO));
+					_r_ctrl_setstring (hwnd, IDC_AUTOREDUCTCOOLDOWN_HINT, _r_locale_getstring (IDS_AUTOREDUCTCOOLDOWN_HINT));
+					_r_ctrl_setstring (hwnd, IDC_AUTOREDUCTCOMMITTED_CHK, _r_locale_getstring (IDS_AUTOREDUCTCOMMITTED_CHK));
+					_r_ctrl_setstring (hwnd, IDC_AUTOREDUCTSTANDBY_CHK, _r_locale_getstring (IDS_AUTOREDUCTSTANDBY_CHK));
 
 					break;
 				}
@@ -1547,6 +1789,24 @@ INT_PTR CALLBACK SettingsProc (
 				_r_config_setlong (L"TrayLevelDanger", value, NULL);
 
 				is_stylechanged = TRUE;
+			}
+			else if (ctrl_id == IDC_AUTOREDUCTCOOLDOWN)
+			{
+				value = _r_calc_clamp (_r_updown_getvalue (hwnd, ctrl_id), 5, 3600);
+
+				_r_config_setlong (L"AutoreductCooldown", value, NULL);
+			}
+			else if (ctrl_id == IDC_AUTOREDUCTCOMMITTEDVALUE)
+			{
+				value = _r_calc_clamp (_r_updown_getvalue (hwnd, ctrl_id), 10, 100);
+
+				_r_config_setlong (L"AutoreductCommittedValue", value, NULL);
+			}
+			else if (ctrl_id == IDC_AUTOREDUCTSTANDBYVALUE)
+			{
+				value = _r_calc_clamp (_r_updown_getvalue (hwnd, ctrl_id), 10, 100);
+
+				_r_config_setlong (L"AutoreductStandbyValue", value, NULL);
 			}
 
 			if (is_stylechanged)
@@ -1891,6 +2151,82 @@ INT_PTR CALLBACK SettingsProc (
 				case IDC_LOGRESULTS_CHK:
 				{
 					_r_config_setboolean (L"LogCleanResults", _r_button_ischecked (hwnd, ctrl_id), NULL);
+					break;
+				}
+
+				case IDC_AUTOREDUCTCOOLDOWN_CTRL:
+				{
+					if (notify_code == EN_KILLFOCUS && GetWindowTextLengthW ((HWND)lparam) > 0)
+					{
+						LONG value = _r_calc_clamp (_r_updown_getvalue (hwnd, IDC_AUTOREDUCTCOOLDOWN), 5, 3600);
+
+						_r_config_setlong (L"AutoreductCooldown", value, NULL);
+					}
+
+					break;
+				}
+
+				case IDC_AUTOREDUCTCOMMITTEDVALUE_CTRL:
+				{
+					if (notify_code == EN_KILLFOCUS && GetWindowTextLengthW ((HWND)lparam) > 0)
+					{
+						LONG value = _r_calc_clamp (_r_updown_getvalue (hwnd, IDC_AUTOREDUCTCOMMITTEDVALUE), 10, 100);
+
+						_r_config_setlong (L"AutoreductCommittedValue", value, NULL);
+					}
+
+					break;
+				}
+
+				case IDC_AUTOREDUCTSTANDBYVALUE_CTRL:
+				{
+					if (notify_code == EN_KILLFOCUS && GetWindowTextLengthW ((HWND)lparam) > 0)
+					{
+						LONG value = _r_calc_clamp (_r_updown_getvalue (hwnd, IDC_AUTOREDUCTSTANDBYVALUE), 10, 100);
+
+						_r_config_setlong (L"AutoreductStandbyValue", value, NULL);
+					}
+
+					break;
+				}
+
+				case IDC_AUTOREDUCTCOMMITTED_CHK:
+				{
+					HWND hbuddy;
+					BOOLEAN is_ctrl_enabled = _r_ctrl_isenabled (hwnd, ctrl_id);
+					BOOLEAN is_checked = _r_button_ischecked (hwnd, ctrl_id);
+					BOOLEAN is_active = (is_ctrl_enabled && is_checked);
+
+					hbuddy = _r_updown_getbuddy (hwnd, IDC_AUTOREDUCTCOMMITTEDVALUE);
+
+					if (hbuddy)
+						_r_ctrl_enable (hbuddy, 0, is_active);
+
+					_r_ctrl_enable (hwnd, IDC_AUTOREDUCTCOMMITTEDVALUE, is_active);
+
+					if (is_ctrl_enabled)
+						_r_config_setboolean (L"AutoreductCommittedEnable", is_checked, NULL);
+
+					break;
+				}
+
+				case IDC_AUTOREDUCTSTANDBY_CHK:
+				{
+					HWND hbuddy;
+					BOOLEAN is_ctrl_enabled = _r_ctrl_isenabled (hwnd, ctrl_id);
+					BOOLEAN is_checked = _r_button_ischecked (hwnd, ctrl_id);
+					BOOLEAN is_active = (is_ctrl_enabled && is_checked);
+
+					hbuddy = _r_updown_getbuddy (hwnd, IDC_AUTOREDUCTSTANDBYVALUE);
+
+					if (hbuddy)
+						_r_ctrl_enable (hbuddy, 0, is_active);
+
+					_r_ctrl_enable (hwnd, IDC_AUTOREDUCTSTANDBYVALUE, is_active);
+
+					if (is_ctrl_enabled)
+						_r_config_setboolean (L"AutoreductStandbyEnable", is_checked, NULL);
+
 					break;
 				}
 			}
@@ -2784,6 +3120,8 @@ INT_PTR CALLBACK DlgProc (
 	return FALSE;
 }
 
+static BOOLEAN cmdline_handled = FALSE;
+
 BOOLEAN NTAPI _app_parseargs (
 	_In_ R_CMDLINE_INFO_CLASS type
 )
@@ -2797,6 +3135,8 @@ BOOLEAN NTAPI _app_parseargs (
 		case CmdlineClean:
 		{
 			LPCWSTR cmdline = _r_sys_getcommandline ();
+
+			cmdline_handled = TRUE;
 
 			_r_sys_getopt (cmdline, L"clean", &clean_args);
 			is_silent = _r_sys_getopt (cmdline, L"silent", NULL);
@@ -2833,6 +3173,8 @@ BOOLEAN NTAPI _app_parseargs (
 
 		case CmdlineHelp:
 		{
+			cmdline_handled = TRUE;
+
 			_r_show_message (NULL, MB_OK | MB_ICONINFORMATION, NULL, L"Available options for memreduct.exe:\r\n\r\n-clean - clear default memory regions\r\n-clean:full - clear all memory regions\r\n-silent - suppress result dialog for CLI cleanup");
 
 			return TRUE;
@@ -2852,7 +3194,7 @@ INT APIENTRY wWinMain (
 	HWND hwnd;
 
 	if (!_r_app_initialize (&_app_parseargs))
-		return ERROR_APP_INIT_FAILURE;
+		return cmdline_handled ? ERROR_SUCCESS : ERROR_APP_INIT_FAILURE;
 
 	hwnd = _r_app_createwindow (hinst, MAKEINTRESOURCE (IDD_MAIN), MAKEINTRESOURCE (IDI_MAIN), &DlgProc);
 
