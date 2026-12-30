@@ -94,3 +94,7 @@ IDS_MEMREGION_STANDBYLIST=Standby list
 IDS_MEMREGION_STANDBYLISTPRIORITY0=Standby list (without priority)
 IDS_MEMREGION_REGISTRYCACHE=Registry cache
 IDS_MEMREGION_COMBINEMEMORYLISTS=Combine memory lists
+IDS_TITLE_ADVANCED_AUTO=Extended auto-cleanup
+IDS_AUTOREDUCTCOOLDOWN_HINT=Auto-cleanup cooldown: (sec.)
+IDS_AUTOREDUCTCOMMITTED_CHK=Clean when committed memory above: (%)
+IDS_AUTOREDUCTSTANDBY_CHK=Clean when standby list above: (%)
