@@ -38,6 +38,15 @@
     <ClInclude Include="src\routine_compat.h">
       <Filter>Header Files</Filter>
     </ClInclude>
+    <ClInclude Include="src\cleanup_args.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\cleanup_policy.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="src\cleanup_worker.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
     <ClInclude Include="..\routine\src\rconfig.h">
       <Filter>Header Files</Filter>
     </ClInclude>

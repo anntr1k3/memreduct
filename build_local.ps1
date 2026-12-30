@@ -1,7 +1,7 @@
 param(
     [ValidateSet('Release', 'Debug')]
     [string]$Configuration = 'Release',
-    [ValidateSet('x64', 'ARM64', 'Win32')]
+    [ValidateSet('x64', 'ARM64')]
     [string]$Platform = 'x64'
 )
 
@@ -21,7 +21,6 @@ $toolset = if ($vsPath -match '\\18\\') { 'v145' } else { 'v143' }
 $arch = switch ($Platform) {
     'x64'   { 'x64' }
     'ARM64' { 'amd64_arm64' }
-    'Win32' { 'x86' }
 }
 
 Write-Host "Using VS: $vsPath (Toolset: $toolset, Arch: $arch)"

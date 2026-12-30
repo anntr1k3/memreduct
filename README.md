@@ -14,6 +14,36 @@
 	<img src="/images/memreduct.png?cachefix" />
 </p>
 
+### Fork: anntr1k3/memreduct
+
+This fork disables upstream update checks for both the program and language pack.
+Download builds from [this repository](https://github.com/anntr1k3/memreduct/releases).
+The upstream signature information below applies only to original Henry++ builds.
+
+**Build and test:** place `henrypp/routine` at commit `f768aeaaf69b63819fe0500ed64f456b60ba02f7`
+beside the `memreduct` directory. With Visual Studio C++ Build Tools installed, run
+`.\build_local.ps1` and `.\tests\run.ps1` in PowerShell. Tests use synthetic samples and
+a gated worker thread. They do not purge system memory.
+
+**Automatic cleanup:** usage thresholds can fire on the first timer tick. Cooldown and
+the independent periodic interval exclude sleep. Committed and standby triggers
+fire once and rearm after a drop of at least five percentage points below the limit.
+The standby percentage uses physical RAM as its denominator and counts priority 0
+only, unless full standby cleanup is allowed. A standby-only trigger cleans only
+the measured list. Simultaneous triggers combine their regions in one request.
+
+**CLI:** `memreduct.exe -clean` uses the default regions; `-clean:full` selects all
+supported regions. Add `-silent` for unattended use from an elevated process.
+Interactive elevation waits for the child process. Silent mode never requests UAC.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | All attempted regions succeeded, including zero bytes released |
+| 1 | Some regions failed |
+| 2 | No region succeeded |
+| 5 | Elevation required or cancelled |
+| 87 | Invalid cleanup arguments |
+
 ### Description:
 Lightweight real-time memory management application to monitor
 and clean system memory on your computer.

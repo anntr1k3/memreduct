@@ -98,3 +98,6 @@ IDS_TITLE_ADVANCED_AUTO=Extended auto-cleanup
 IDS_AUTOREDUCTCOOLDOWN_HINT=Auto-cleanup cooldown: (sec.)
 IDS_AUTOREDUCTCOMMITTED_CHK=Clean when committed memory above: (%)
 IDS_AUTOREDUCTSTANDBY_CHK=Clean when standby list above: (%)
+IDS_CLEAN_FAILED=Cleanup failed. Failed regions
+IDS_CLEAN_PARTIAL=Cleanup partially completed. Failed regions
+IDS_UPDATE_AUTOINSTALL=Automatically install non-executable updates

@@ -7,16 +7,22 @@
 #include "rapp.h"
 
 #include "resource.h"
+#include "cleanup_policy.h"
+#include "cleanup_args.h"
+#include "cleanup_worker.h"
 
 STATIC_DATA config = {0};
 
-static ULONG64 autoreduct_interval_start;
-static BOOLEAN autoreduct_interval_ready;
+static AUTO_CLOCK interval_clock;
+static AUTO_CLOCK cooldown_clock;
 
-static ULONG64 autoreduct_cooldown_start;
-static BOOLEAN autoreduct_cooldown_ready;
-
-static volatile LONG cleanup_in_progress = 0;
+// Only the UI thread manages the handle, scheduler and application lifetime.
+static HANDLE cleanup_thread;
+static APP_CLEANUP_CONTEXT cleanup_context;
+static BOOLEAN cleanup_in_progress;
+static BOOLEAN shutdown_requested;
+static BOOLEAN timer_ready;
+static AUTO_STATE auto_state;
 
 ULONG _app_getlimitvalue ()
 {
@@ -45,7 +51,8 @@ ULONG _app_getstandbylimitvalue ()
 
 static VOID _app_getextendedmemoryinfo (
 	_Out_opt_ PULONG committed_percent,
-	_Out_opt_ PULONG standby_percent
+	_Out_opt_ PULONG standby_percent,
+	_In_ BOOLEAN full_standby
 )
 {
 	SYSTEM_BASIC_INFORMATION basic_info = {0};
@@ -53,10 +60,10 @@ static VOID _app_getextendedmemoryinfo (
 	SYSTEM_MEMORY_LIST_INFORMATION mem_list = {0};
 
 	if (committed_percent)
-		*committed_percent = 0;
+		*committed_percent = MAXULONG;
 
 	if (standby_percent)
-		*standby_percent = 0;
+		*standby_percent = MAXULONG;
 
 	if (committed_percent)
 	{
@@ -70,10 +77,12 @@ static VOID _app_getextendedmemoryinfo (
 			basic_info.NumberOfPhysicalPages > 0 &&
 			NT_SUCCESS (NtQuerySystemInformation (SystemMemoryListInformation, &mem_list, sizeof (mem_list), NULL)))
 		{
-			ULONG64 standby_pages = 0;
-
-			for (ULONG i = 0; i < 8; i++)
-				standby_pages += (ULONG64)mem_list.PageCountByPriority[i];
+			ULONG64 standby_pages = mem_list.PageCountByPriority[0];
+			if (full_standby)
+			{
+				for (ULONG i = 1; i < 8; i++)
+					standby_pages += (ULONG64)mem_list.PageCountByPriority[i];
+			}
 
 			*standby_percent = (ULONG)((standby_pages * 100ULL) / (ULONG64)basic_info.NumberOfPhysicalPages);
 		}
@@ -82,46 +91,12 @@ static VOID _app_getextendedmemoryinfo (
 
 static VOID _app_resetautoreductinterval ()
 {
-	autoreduct_interval_ready = QueryUnbiasedInterruptTime (&autoreduct_interval_start) != FALSE;
-}
-
-static BOOLEAN _app_isautoreductintervaldue ()
-{
-	const ULONG64 ticks_per_minute = 60ULL * 10000000ULL;
-	ULONG64 awake_time;
-
-	// Unbiased interrupt time excludes sleep and hibernation.
-	if (!QueryUnbiasedInterruptTime (&awake_time))
-		return FALSE;
-
-	if (!autoreduct_interval_ready || awake_time < autoreduct_interval_start)
-	{
-		autoreduct_interval_start = awake_time;
-		autoreduct_interval_ready = TRUE;
-
-		return FALSE;
-	}
-
-	return (awake_time - autoreduct_interval_start) >= (_app_getintervalvalue () * ticks_per_minute);
+	interval_clock.initialized = QueryUnbiasedInterruptTime (&interval_clock.start) != FALSE;
 }
 
 static VOID _app_resetautoreductcooldown ()
 {
-	autoreduct_cooldown_ready = QueryUnbiasedInterruptTime (&autoreduct_cooldown_start) != FALSE;
-}
-
-static BOOLEAN _app_isautoreductcooldowndue ()
-{
-	const ULONG64 ticks_per_second = 10000000ULL;
-	ULONG64 awake_time;
-
-	if (!QueryUnbiasedInterruptTime (&awake_time))
-		return FALSE;
-
-	if (!autoreduct_cooldown_ready || awake_time < autoreduct_cooldown_start)
-		return TRUE;
-
-	return (awake_time - autoreduct_cooldown_start) >= ((ULONG64)_app_getcooldownvalue () * ticks_per_second);
+	cooldown_clock.initialized = QueryUnbiasedInterruptTime (&cooldown_clock.start) != FALSE;
 }
 
 ULONG _app_getdangervalue ()
@@ -185,6 +160,7 @@ NTSTATUS _app_flushvolumecache ()
 	UNICODE_STRING us;
 	HANDLE hdevice, hvolume;
 	NTSTATUS status;
+	ULONG volumes = 0;
 
 	RtlInitUnicodeString (&us, MOUNTMGR_DEVICE_NAME);
 
@@ -230,6 +206,7 @@ NTSTATUS _app_flushvolumecache ()
 
 		if (MOUNTMGR_IS_VOLUME_NAME (&us)) // \\??\\Volume{1111-2222}
 		{
+			volumes++;
 			InitializeObjectAttributes (&oa, &us, OBJ_CASE_INSENSITIVE, NULL, NULL);
 
 			vol_status = NtCreateFile (
@@ -250,15 +227,17 @@ NTSTATUS _app_flushvolumecache ()
 			{
 				vol_status = _r_fs_flushfile (hvolume);
 
-				if (!NT_SUCCESS (vol_status))
-					status = vol_status;
-
 				NtClose (hvolume);
 			}
+
+			if (!NT_SUCCESS (vol_status))
+				status = vol_status;
 		}
 	}
 
 	_r_mem_free (object_mountpoints);
+	if (!volumes)
+		status = STATUS_NOT_FOUND;
 
 CleanupExit:
 
@@ -267,7 +246,7 @@ CleanupExit:
 	return status;
 }
 
-static ULONG64 _app_executecleanup (
+static CLEANUP_RESULT _app_executecleanup (
 	_In_ ULONG mask
 )
 {
@@ -277,6 +256,13 @@ static ULONG64 _app_executecleanup (
 	R_MEMORY_INFO mem_info;
 	ULONG64 reduct_after, reduct_before;
 	NTSTATUS status;
+	CLEANUP_RESULT result = {0};
+
+	result.attempted = mask;
+	if (_r_sys_isosversionlower (WINDOWS_8_1))
+		result.attempted &= ~REDUCT_REGISTRYCACHE;
+	if (_r_sys_isosversionlower (WINDOWS_10))
+		result.attempted &= ~REDUCT_COMBINEMEMORYLISTS;
 
 	// difference (before)
 	reduct_before = _app_getmemoryinfo (&mem_info);
@@ -289,7 +275,10 @@ static ULONG64 _app_executecleanup (
 		status = NtSetSystemInformation (SystemMemoryListInformation, &command, sizeof (SYSTEM_MEMORY_LIST_COMMAND));
 
 		if (!NT_SUCCESS (status))
+		{
+			result.failed |= REDUCT_WORKINGSET;
 			_r_log (LOG_LEVEL_ERROR, NULL, L"NtSetSystemInformation", L"MemoryEmptyWorkingSets", status);
+		}
 	}
 
 	// System file cache
@@ -301,12 +290,22 @@ static ULONG64 _app_executecleanup (
 		status = NtSetSystemInformation (SystemFileCacheInformationEx, &sfci, sizeof (SYSTEM_FILECACHE_INFORMATION));
 
 		if (!NT_SUCCESS (status))
+		{
+			result.failed |= REDUCT_SYSTEMFILECACHE;
 			_r_log (LOG_LEVEL_ERROR, NULL, L"NtSetSystemInformation", L"SystemFileCacheInformation", status);
+		}
 	}
 
 	// Flush volume cache
 	if ((mask & REDUCT_MODIFIEDFILECACHE) == REDUCT_MODIFIEDFILECACHE)
-		_app_flushvolumecache ();
+	{
+		status = _app_flushvolumecache ();
+		if (!NT_SUCCESS (status))
+		{
+			result.failed |= REDUCT_MODIFIEDFILECACHE;
+			_r_log (LOG_LEVEL_ERROR, NULL, L"FlushVolumeCache", NULL, status);
+		}
+	}
 
 	// Modified page list (vista+)
 	if ((mask & REDUCT_MODIFIEDLIST) == REDUCT_MODIFIEDLIST)
@@ -316,7 +315,10 @@ static ULONG64 _app_executecleanup (
 		status = NtSetSystemInformation (SystemMemoryListInformation, &command, sizeof (SYSTEM_MEMORY_LIST_COMMAND));
 
 		if (!NT_SUCCESS (status))
+		{
+			result.failed |= REDUCT_MODIFIEDLIST;
 			_r_log (LOG_LEVEL_ERROR, NULL, L"NtSetSystemInformation", L"MemoryFlushModifiedList", status);
+		}
 	}
 
 	// Standby list (vista+)
@@ -327,7 +329,10 @@ static ULONG64 _app_executecleanup (
 		status = NtSetSystemInformation (SystemMemoryListInformation, &command, sizeof (SYSTEM_MEMORY_LIST_COMMAND));
 
 		if (!NT_SUCCESS (status))
+		{
+			result.failed |= REDUCT_STANDBYLIST;
 			_r_log (LOG_LEVEL_ERROR, NULL, L"NtSetSystemInformation", L"MemoryPurgeStandbyList", status);
+		}
 	}
 
 	// Standby priority-0 list (vista+)
@@ -338,7 +343,10 @@ static ULONG64 _app_executecleanup (
 		status = NtSetSystemInformation (SystemMemoryListInformation, &command, sizeof (SYSTEM_MEMORY_LIST_COMMAND));
 
 		if (!NT_SUCCESS (status))
+		{
+			result.failed |= REDUCT_STANDBYPRIORITY0LIST;
 			_r_log (LOG_LEVEL_ERROR, NULL, L"NtSetSystemInformation", L"MemoryPurgeLowPriorityStandbyList", status);
+		}
 	}
 
 	// Flush registry cache (win8.1+)
@@ -347,7 +355,10 @@ static ULONG64 _app_executecleanup (
 		status = NtSetSystemInformation (SystemRegistryReconciliationInformation, NULL, 0);
 
 		if (!NT_SUCCESS (status))
+		{
+			result.failed |= REDUCT_REGISTRYCACHE;
 			_r_log (LOG_LEVEL_ERROR, NULL, L"NtSetSystemInformation", L"SystemRegistryReconciliationInformation", status);
+		}
 	}
 
 	// Combine memory lists (win10+)
@@ -356,19 +367,23 @@ static ULONG64 _app_executecleanup (
 		status = NtSetSystemInformation (SystemCombinePhysicalMemoryInformation, &combine_info_ex, sizeof (MEMORY_COMBINE_INFORMATION_EX));
 
 		if (!NT_SUCCESS (status))
+		{
+			result.failed |= REDUCT_COMBINEMEMORYLISTS;
 			_r_log (LOG_LEVEL_ERROR, NULL, L"NtSetSystemInformation", L"SystemCombinePhysicalMemoryInformation", status);
+		}
 	}
 
 	// difference (after)
 	reduct_after = _app_getmemoryinfo (&mem_info);
 
-	return (reduct_after < reduct_before) ? (reduct_before - reduct_after) : 0;
+	result.released = (reduct_after < reduct_before) ? (reduct_before - reduct_after) : 0;
+	return result;
 }
 
 static VOID _app_finishcleanup (
 	_In_opt_ HWND hwnd,
 	_In_ CLEANUP_SOURCE_ENUM src,
-	_In_ ULONG64 reduct_after,
+	_In_ CLEANUP_RESULT result,
 	_In_ LPCWSTR buffer_region,
 	_In_ BOOLEAN is_silent
 )
@@ -381,9 +396,13 @@ static VOID _app_finishcleanup (
 	if (!_r_config_getboolean (L"IsNotificationsSound", TRUE, NULL))
 		flags |= NIIF_NOSOUND;
 
-	_r_format_bytesize64 (buffer_cleaned_result, RTL_NUMBER_OF (buffer_cleaned_result), reduct_after);
+	_r_format_bytesize64 (buffer_cleaned_result, RTL_NUMBER_OF (buffer_cleaned_result), result.released);
 
-	_r_str_printf (buffer_status, RTL_NUMBER_OF (buffer_status), _r_locale_getstring (IDS_STATUS_CLEANED), buffer_cleaned_result);
+	if (!result.attempted || result.failed)
+		_r_str_printf (buffer_status, RTL_NUMBER_OF (buffer_status), L"%s (0x%02X)",
+			_r_locale_getstring (result.attempted == result.failed ? IDS_CLEAN_FAILED : IDS_CLEAN_PARTIAL), result.failed);
+	else
+		_r_str_printf (buffer_status, RTL_NUMBER_OF (buffer_status), _r_locale_getstring (IDS_STATUS_CLEANED), buffer_cleaned_result);
 	_r_str_printf (buffer_result, RTL_NUMBER_OF (buffer_result), L"%s\r\n\r\n%s:\r\n%s", buffer_status, _r_locale_getstring (IDS_TITLE_3), buffer_region);
 
 	if (src == SOURCE_CMDLINE)
@@ -401,7 +420,7 @@ static VOID _app_finishcleanup (
 	}
 
 	if (_r_config_getboolean (L"LogCleanResults", FALSE, NULL))
-		_r_log_v (LOG_LEVEL_INFO, NULL, _app_getcleanupreason (src), 0, buffer_cleaned_result);
+		_r_log_v (LOG_LEVEL_INFO, NULL, _app_getcleanupreason (src), 0, L"%s", buffer_status);
 }
 
 static DWORD WINAPI _app_cleanupthread (
@@ -410,22 +429,21 @@ static DWORD WINAPI _app_cleanupthread (
 {
 	PAPP_CLEANUP_CONTEXT ctx = (PAPP_CLEANUP_CONTEXT)lparam;
 
-	ctx->reduct_after = _app_executecleanup (ctx->mask);
-
-	// time of last cleaning
-	_r_config_setlong64 (L"StatisticLastReduct", _r_unixtime_now (), NULL);
-	_app_resetautoreductinterval ();
-	_app_resetautoreductcooldown ();
-
-	InterlockedExchange (&cleanup_in_progress, 0);
-
-	if (!ctx->hwnd || !PostMessageW (ctx->hwnd, RM_CLEANUP_DONE, 0, (LPARAM)ctx))
-		_r_mem_free (ctx);
-
+	ctx->result = _app_executecleanup (ctx->mask);
 	return 0;
 }
 
-BOOLEAN _app_memoryclean_ex (
+static VOID _app_recordcleanup (CLEANUP_RESULT result)
+{
+	if (result.attempted & ~result.failed)
+		_r_config_setlong64 (L"StatisticLastReduct", _r_unixtime_now (), NULL);
+
+	// Rate-limit unsuccessful attempts too.
+	_app_resetautoreductinterval ();
+	_app_resetautoreductcooldown ();
+}
+
+static DWORD _app_memoryclean_ex (
 	_In_opt_ HWND hwnd,
 	_In_ CLEANUP_SOURCE_ENUM src,
 	_In_opt_ ULONG mask,
@@ -435,7 +453,10 @@ BOOLEAN _app_memoryclean_ex (
 	WCHAR buffer_region[0x100] = {0};
 	ULONG flags = NIIF_WARNING;
 	HCURSOR prev_cursor;
-	ULONG64 reduct_after;
+	CLEANUP_RESULT result;
+
+	if (shutdown_requested || cleanup_in_progress)
+		return ERROR_BUSY;
 
 	if (!_r_config_getboolean (L"IsNotificationsSound", TRUE, NULL))
 		flags |= NIIF_NOSOUND;
@@ -461,20 +482,15 @@ BOOLEAN _app_memoryclean_ex (
 			}
 		}
 
-		return FALSE;
+		return ERROR_ACCESS_DENIED;
 	}
 
-	if (InterlockedCompareExchange (&cleanup_in_progress, 1, 0) != 0)
-		return FALSE;
-
-	if (mask == 0)
+	if (mask == 0 && src != SOURCE_AUTO)
 		mask = _r_config_getulong (L"ReductMask2", REDUCT_MASK_DEFAULT, NULL);
 
-	if (src == SOURCE_AUTO)
-	{
-		if (!_r_config_getboolean (L"IsAllowStandbyListCleanup", FALSE, NULL))
-			mask &= ~REDUCT_MASK_FREEZES; // exclude freezes from autoclean feature ;)
-	}
+	mask &= REDUCT_MASK_ALL;
+	if (!mask)
+		return ERROR_INVALID_PARAMETER;
 
 	if ((mask & REDUCT_WORKINGSET) == REDUCT_WORKINGSET)
 	{
@@ -534,58 +550,43 @@ BOOLEAN _app_memoryclean_ex (
 
 	StrTrimW (buffer_region, L"\r\n");
 
+	cleanup_in_progress = TRUE;
 	if (src == SOURCE_MANUAL)
 	{
 		if (!_r_show_confirmmessage (hwnd, _r_locale_getstring (IDS_QUESTION), buffer_region, L"IsShowReductConfirmation", FALSE))
 		{
-			InterlockedExchange (&cleanup_in_progress, 0);
-			return FALSE;
+			cleanup_in_progress = FALSE;
+			return ERROR_CANCELLED;
 		}
 	}
 
 	if (hwnd && src != SOURCE_CMDLINE)
 	{
-		PAPP_CLEANUP_CONTEXT ctx;
-		HANDLE hthread;
-
-		ctx = (PAPP_CLEANUP_CONTEXT)_r_mem_allocate (sizeof (APP_CLEANUP_CONTEXT));
-		RtlZeroMemory (ctx, sizeof (APP_CLEANUP_CONTEXT));
-
-		ctx->hwnd = hwnd;
+		PAPP_CLEANUP_CONTEXT ctx = &cleanup_context;
 		ctx->src = src;
 		ctx->mask = mask;
-		ctx->is_silent = is_silent;
 		_r_str_copy (ctx->buffer_region, RTL_NUMBER_OF (ctx->buffer_region), buffer_region);
 
-		hthread = CreateThread (NULL, 0, &_app_cleanupthread, ctx, 0, NULL);
+		DWORD error = timer_ready ? _app_startworker (&cleanup_thread, &_app_cleanupthread, ctx) : ERROR_NOT_READY;
+		if (error == ERROR_SUCCESS)
+			return ERROR_SUCCESS;
 
-		if (hthread)
-		{
-			CloseHandle (hthread);
-			return TRUE;
-		}
-
-		_r_mem_free (ctx);
-		InterlockedExchange (&cleanup_in_progress, 0);
-		return FALSE;
+		cleanup_in_progress = FALSE;
+		_r_log (LOG_LEVEL_ERROR, NULL, L"Cleanup worker", NULL, error);
+		return error;
 	}
 
 	prev_cursor = SetCursor (LoadCursorW (NULL, IDC_WAIT));
 
-	reduct_after = _app_executecleanup (mask);
+	result = _app_executecleanup (mask);
 
 	SetCursor (prev_cursor);
 
-	// time of last cleaning
-	_r_config_setlong64 (L"StatisticLastReduct", _r_unixtime_now (), NULL);
-	_app_resetautoreductinterval ();
-	_app_resetautoreductcooldown ();
+	_app_recordcleanup (result);
+	_app_finishcleanup (hwnd, src, result, buffer_region, is_silent);
+	cleanup_in_progress = FALSE;
 
-	InterlockedExchange (&cleanup_in_progress, 0);
-
-	_app_finishcleanup (hwnd, src, reduct_after, buffer_region, is_silent);
-
-	return TRUE;
+	return _app_resultcode (result);
 }
 
 VOID _app_memoryclean (
@@ -726,56 +727,43 @@ VOID _app_updateinfo (
 	WCHAR buffer[0x80];
 	HICON hicon = NULL;
 	ULONG percent = 0;
-	BOOLEAN is_clean = FALSE;
+	ULONG64 awake_time;
 
 	_app_getmemoryinfo (&mem_info);
 
 	// autocleanup functional
-	if (is_autoclean && _r_sys_iselevated ())
+	if (is_autoclean && !cleanup_in_progress && !shutdown_requested && _r_sys_iselevated () &&
+		QueryUnbiasedInterruptTime (&awake_time))
 	{
-		ULONG clean_mask = 0;
+		AUTO_INPUT input = {0};
+		AUTO_STATE next = auto_state;
+		ULONG mask;
 
-		if (_r_config_getboolean (L"AutoreductEnable", FALSE, NULL))
+		input.regions = _r_config_getulong (L"ReductMask2", REDUCT_MASK_DEFAULT, NULL);
+		input.full_standby = _r_config_getboolean (L"IsAllowStandbyListCleanup", FALSE, NULL);
+		input.interval_due = _r_config_getboolean (L"AutoreductIntervalEnable", FALSE, NULL) &&
+			_app_elapsed (&interval_clock, awake_time, _app_getintervalvalue () * 60, FALSE);
+		input.cooldown_due = _app_elapsed (&cooldown_clock, awake_time, _app_getcooldownvalue (), TRUE);
+		input.physical_high = _r_config_getboolean (L"AutoreductEnable", FALSE, NULL) &&
+			mem_info.physical_memory.percent >= _app_getlimitvalue ();
+
+		if (_r_config_getboolean (L"AutoreductCommittedEnable", FALSE, NULL))
+			input.commit_limit = _app_getcommittedlimitvalue ();
+		if (_r_config_getboolean (L"AutoreductStandbyEnable", FALSE, NULL))
+			input.standby_limit = _app_getstandbylimitvalue ();
+
+		if (input.commit_limit || input.standby_limit)
+			_app_getextendedmemoryinfo (input.commit_limit ? &input.commit : NULL,
+				input.standby_limit ? &input.standby : NULL, input.full_standby);
+
+		mask = _app_evaluateauto (&next, &input);
+		if (!mask || _app_memoryclean_ex (hwnd, SOURCE_AUTO, mask, FALSE) == ERROR_SUCCESS)
+			auto_state = next;
+		else
 		{
-			if (mem_info.physical_memory.percent >= _app_getlimitvalue ())
-			{
-				// monotonic cooldown prevents cleaning loop when memory usage stays above the limit (issue #191)
-				if (_app_isautoreductcooldowndue ())
-					is_clean = TRUE;
-			}
+			_app_resetautoreductinterval ();
+			_app_resetautoreductcooldown ();
 		}
-
-		if (!is_clean)
-		{
-			BOOLEAN check_committed = _r_config_getboolean (L"AutoreductCommittedEnable", FALSE, NULL);
-			BOOLEAN check_standby = _r_config_getboolean (L"AutoreductStandbyEnable", FALSE, NULL);
-
-			if ((check_committed || check_standby) && _app_isautoreductcooldowndue ())
-			{
-				ULONG committed_pct = 0;
-				ULONG standby_pct = 0;
-
-				_app_getextendedmemoryinfo (check_committed ? &committed_pct : NULL, check_standby ? &standby_pct : NULL);
-
-				if (check_committed && committed_pct >= _app_getcommittedlimitvalue ())
-					is_clean = TRUE;
-
-				if (check_standby && standby_pct >= _app_getstandbylimitvalue ())
-				{
-					is_clean = TRUE;
-					clean_mask = _r_config_getulong (L"ReductMask2", REDUCT_MASK_DEFAULT, NULL) | REDUCT_STANDBYPRIORITY0LIST;
-
-					if (_r_config_getboolean (L"IsAllowStandbyListCleanup", FALSE, NULL))
-						clean_mask |= REDUCT_STANDBYLIST;
-				}
-			}
-		}
-
-		if (!is_clean && _r_config_getboolean (L"AutoreductIntervalEnable", FALSE, NULL))
-			is_clean = _app_isautoreductintervaldue ();
-
-		if (is_clean)
-			_app_memoryclean (hwnd, SOURCE_AUTO, clean_mask);
 	}
 
 	// check previous percent to prevent icon redraw
@@ -866,6 +854,22 @@ VOID CALLBACK _app_timercallback (
 
 	if (id_event != UID)
 		return;
+
+	// The existing one-second timer also reaps workers. Never block the UI.
+	if (_app_reapworker (&cleanup_thread))
+	{
+		_app_recordcleanup (cleanup_context.result);
+		if (!shutdown_requested)
+			_app_finishcleanup (hwnd, cleanup_context.src, cleanup_context.result, cleanup_context.buffer_region, FALSE);
+		cleanup_in_progress = FALSE;
+	}
+
+	if (shutdown_requested)
+	{
+		if (!cleanup_in_progress)
+			DestroyWindow (hwnd);
+		return;
+	}
 
 	_app_updateinfo (hwnd, TRUE);
 }
@@ -981,7 +985,6 @@ INT_PTR CALLBACK SettingsProc (
 						_r_ctrl_enable (hwnd, IDC_SKIPUACWARNING_CHK, FALSE);
 
 					_r_button_setcheck (hwnd, IDC_SKIPUACWARNING_CHK, _r_skipuac_isenabled ());
-					_r_button_setcheck (hwnd, IDC_CHECKUPDATES_CHK, _r_update_isenabled (FALSE));
 					_r_button_setcheck (hwnd, IDC_LOGRESULTS_CHK, _r_config_getboolean (L"LogCleanResults", FALSE, NULL));
 					_r_button_setcheck (hwnd, IDC_USEDARKTHEME_CHK, _r_theme_isenabled ());
 
@@ -1137,7 +1140,6 @@ INT_PTR CALLBACK SettingsProc (
 					_r_ctrl_setstring (hwnd, IDC_STARTMINIMIZED_CHK, _r_locale_getstring (IDS_STARTMINIMIZED_CHK));
 					_r_ctrl_setstring (hwnd, IDC_REDUCTCONFIRMATION_CHK, _r_locale_getstring (IDS_REDUCTCONFIRMATION_CHK));
 					_r_ctrl_setstring (hwnd, IDC_SKIPUACWARNING_CHK, _r_locale_getstring (IDS_SKIPUACWARNING_CHK));
-					_r_ctrl_setstring (hwnd, IDC_CHECKUPDATES_CHK, _r_locale_getstring (IDS_CHECKUPDATES_CHK));
 					_r_ctrl_setstring (hwnd, IDC_LOGRESULTS_CHK, _r_locale_getstring (IDS_LOGRESULTS_CHK));
 					_r_ctrl_setstring (hwnd, IDC_USEDARKTHEME_CHK, _r_locale_getstring (IDS_USEDARKTHEME));
 					_r_ctrl_setstring (hwnd, IDC_LANGUAGE_HINT, _r_locale_getstring (IDS_LANGUAGE_HINT));
@@ -1508,15 +1510,6 @@ INT_PTR CALLBACK SettingsProc (
 					break;
 				}
 
-				case IDC_CHECKUPDATES_CHK:
-				{
-					BOOLEAN is_enable = _r_button_ischecked (hwnd, ctrl_id);
-
-					_r_update_enable (is_enable);
-
-					break;
-				}
-
 				case IDC_USEDARKTHEME_CHK:
 				{
 					BOOLEAN is_enable = _r_button_ischecked (hwnd, ctrl_id);
@@ -1761,7 +1754,9 @@ VOID _app_initialize (
 
 	if (_r_sys_iselevated ())
 	{
-		_r_sys_setprocessprivilege (hwnd, NtCurrentProcess (), privileges, RTL_NUMBER_OF (privileges), TRUE);
+		NTSTATUS status = _r_sys_setprocessprivilege (hwnd, NtCurrentProcess (), privileges, RTL_NUMBER_OF (privileges), TRUE);
+		if (status != STATUS_SUCCESS)
+			_r_log (LOG_LEVEL_WARNING, NULL, L"NtAdjustPrivilegesToken", NULL, status);
 	}
 	else
 	{
@@ -1815,24 +1810,9 @@ INT_PTR CALLBACK DlgProc (
 			_app_initialize (hwnd);
 			config.ms_prev = MAXULONG;
 			_app_resetautoreductinterval ();
-			_app_resetautoreductcooldown ();
-
-			_r_sys_settimer (hwnd, UID, TIMER, &_app_timercallback);
-
-			break;
-		}
-
-		case RM_CLEANUP_DONE:
-		{
-			PAPP_CLEANUP_CONTEXT ctx = (PAPP_CLEANUP_CONTEXT)lparam;
-
-			if (ctx)
-			{
-				_app_finishcleanup (hwnd, ctx->src, ctx->reduct_after, ctx->buffer_region, ctx->is_silent);
-				_r_mem_free (ctx);
-			}
-
-			_app_updateinfo (hwnd, FALSE);
+			timer_ready = _r_sys_settimer (hwnd, UID, TIMER, &_app_timercallback) != 0;
+			if (!timer_ready)
+				_r_log (LOG_LEVEL_ERROR, NULL, L"SetTimer", NULL, GetLastError ());
 
 			break;
 		}
@@ -1896,7 +1876,6 @@ INT_PTR CALLBACK DlgProc (
 				_r_menu_setitemtextformat (hmenu, IDM_SETTINGS, FALSE, L"%s...\tF2", _r_locale_getstring (IDS_SETTINGS));
 				_r_menu_setitemtext (hmenu, IDM_EXIT, FALSE, _r_locale_getstring (IDS_EXIT));
 				_r_menu_setitemtext (hmenu, IDM_WEBSITE, FALSE, _r_locale_getstring (IDS_WEBSITE));
-				_r_menu_setitemtext (hmenu, IDM_CHECKUPDATES, FALSE, _r_locale_getstring (IDS_CHECKUPDATES));
 				_r_menu_setitemtextformat (hmenu, IDM_ABOUT, FALSE, L"%s\tF1", _r_locale_getstring (IDS_ABOUT));
 			}
 
@@ -2121,7 +2100,9 @@ INT_PTR CALLBACK DlgProc (
 				case IDM_EXIT:
 				case IDM_TRAY_EXIT:
 				{
-					DestroyWindow (hwnd);
+					shutdown_requested = TRUE;
+					if (!cleanup_in_progress)
+						DestroyWindow (hwnd);
 					break;
 				}
 
@@ -2161,12 +2142,6 @@ INT_PTR CALLBACK DlgProc (
 					break;
 				}
 
-				case IDM_CHECKUPDATES:
-				{
-					_r_update_check (hwnd);
-					break;
-				}
-
 				case IDM_ABOUT:
 				{
 					_r_show_aboutmessage (hwnd);
@@ -2182,52 +2157,27 @@ INT_PTR CALLBACK DlgProc (
 }
 
 static BOOLEAN cmdline_handled = FALSE;
+static CLEAN_OPTIONS clean_options;
+static DWORD cmdline_result;
 
 BOOLEAN NTAPI _app_parseargs (
 	_In_ R_CMDLINE_INFO_CLASS type
 )
 {
-	PR_STRING clean_args = NULL;
-	BOOLEAN is_silent = FALSE;
-	ULONG mask = 0;
-
 	switch (type)
 	{
 		case CmdlineClean:
 		{
-			LPCWSTR cmdline = _r_sys_getcommandline ();
-
 			cmdline_handled = TRUE;
-
-			_r_sys_getopt (cmdline, L"clean", &clean_args);
-			is_silent = _r_sys_getopt (cmdline, L"silent", NULL);
-
-			if (clean_args)
+			if (!clean_options.clean)
 			{
-				if (_r_str_isequal2 (&clean_args->sr, L"full", TRUE))
-				{
-					mask = REDUCT_MASK_ALL;
-				}
-				else if (_r_str_isequal2 (&clean_args->sr, L"silent", TRUE))
-				{
-					is_silent = TRUE;
-				}
-				else if (_r_str_isequal2 (&clean_args->sr, L"full:silent", TRUE) || _r_str_isequal2 (&clean_args->sr, L"silent:full", TRUE))
-				{
-					mask = REDUCT_MASK_ALL;
-					is_silent = TRUE;
-				}
-
-				_r_obj_dereference (clean_args);
+				cmdline_result = ERROR_INVALID_PARAMETER;
+				return TRUE;
 			}
 
-			if (mask == 0)
-				mask = REDUCT_MASK_DEFAULT;
-
 			_app_initialize (NULL);
-
-			if (!_app_memoryclean_ex (NULL, SOURCE_CMDLINE, mask, is_silent) && !_r_sys_iselevated ())
-				ExitProcess (ERROR_ACCESS_DENIED);
+			cmdline_result = _app_memoryclean_ex (NULL, SOURCE_CMDLINE,
+				clean_options.full ? REDUCT_MASK_ALL : REDUCT_MASK_DEFAULT, clean_options.silent);
 
 			return TRUE;
 		}
@@ -2236,13 +2186,41 @@ BOOLEAN NTAPI _app_parseargs (
 		{
 			cmdline_handled = TRUE;
 
-			_r_show_message (NULL, MB_OK | MB_ICONINFORMATION, NULL, L"Available options for memreduct.exe:\r\n\r\n-clean - clear default memory regions\r\n-clean:full - clear all memory regions\r\n-silent - suppress result dialog for CLI cleanup");
+			_r_show_message (NULL, MB_OK | MB_ICONINFORMATION, NULL, L"Available options for memreduct.exe:\r\n\r\n-clean - clear default memory regions\r\n-clean:full - clear all memory regions\r\n-silent - no result dialog or UAC prompt; run elevated");
 
 			return TRUE;
 		}
 	}
 
 	return FALSE;
+}
+
+// The SDK's GUI relaunch exits immediately. A CLI caller needs the actual
+// result of the elevated process, including partial failure.
+static DWORD _app_elevatedcli (LPCWSTR arguments)
+{
+	SHELLEXECUTEINFOW execute = {0};
+	DWORD code = ERROR_APP_INIT_FAILURE;
+
+	execute.cbSize = sizeof (execute);
+	execute.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+	execute.lpVerb = L"runas";
+	execute.lpFile = _r_sys_getimagepath ();
+	execute.lpParameters = arguments;
+	execute.nShow = SW_SHOWNORMAL;
+	HRESULT hr = CoInitializeEx (NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+	BOOL launched = ShellExecuteExW (&execute);
+	DWORD error = launched ? ERROR_SUCCESS : GetLastError ();
+	if (SUCCEEDED (hr))
+		CoUninitialize ();
+	if (!launched)
+		return error == ERROR_CANCELLED ? ERROR_ACCESS_DENIED : ERROR_APP_INIT_FAILURE;
+	if (!execute.hProcess)
+		return ERROR_APP_INIT_FAILURE;
+	if (WaitForSingleObject (execute.hProcess, INFINITE) == WAIT_OBJECT_0)
+		GetExitCodeProcess (execute.hProcess, &code);
+	CloseHandle (execute.hProcess);
+	return code;
 }
 
 INT APIENTRY wWinMain (
@@ -2254,8 +2232,20 @@ INT APIENTRY wWinMain (
 {
 	HWND hwnd;
 
+	// routine may relaunch via Task Scheduler before invoking the CLI callback.
+	INT count;
+	LPWSTR *args = CommandLineToArgvW (GetCommandLineW (), &count);
+	if (!args)
+		return ERROR_INVALID_PARAMETER;
+	cmdline_result = _app_parseclean (count, args, &clean_options);
+	LocalFree (args);
+	if (cmdline_result != ERROR_SUCCESS)
+		return cmdline_result;
+	if (clean_options.clean && !_r_sys_iselevated ())
+		return clean_options.silent ? ERROR_ACCESS_DENIED : _app_elevatedcli (cmdline);
+
 	if (!_r_app_initialize (&_app_parseargs))
-		return cmdline_handled ? ERROR_SUCCESS : ERROR_APP_INIT_FAILURE;
+		return cmdline_handled ? cmdline_result : ERROR_APP_INIT_FAILURE;
 
 	hwnd = _r_app_createwindow (hinst, MAKEINTRESOURCE (IDD_MAIN), MAKEINTRESOURCE (IDI_MAIN), &DlgProc);
 
