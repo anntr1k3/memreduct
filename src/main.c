@@ -1221,8 +1221,6 @@ INT_PTR CALLBACK DlgProc (
 				}
 			}
 
-			SetWindowTextW (hwnd, APP_DISPLAY_NAME);
-			_r_ctrl_setstring (hwnd, IDC_OPEN_SETTINGS, _r_locale_getstring (IDS_SETTINGS));
 			_app_cleanbutton (hwnd);
 
 			break;
@@ -1303,13 +1301,13 @@ INT_PTR CALLBACK DlgProc (
 
 							if (value >= _app_getdangervalue ())
 							{
-								lpnmlv->clrText = _r_theme_isenabled () ? RGB (255, 134, 144) : RGB (174, 28, 56);
+								lpnmlv->clrText = TRAY_COLOR_DANGER;
 
 								result = (CDRF_NOTIFYPOSTPAINT | CDRF_NEWFONT);
 							}
 							else if (value >= _app_getwarningvalue ())
 							{
-								lpnmlv->clrText = _r_theme_isenabled () ? RGB (255, 192, 92) : RGB (139, 75, 4);
+								lpnmlv->clrText = TRAY_COLOR_WARNING;
 
 								result = (CDRF_NOTIFYPOSTPAINT | CDRF_NEWFONT);
 							}
@@ -1422,7 +1420,6 @@ INT_PTR CALLBACK DlgProc (
 			switch (ctrl_id)
 			{
 				case IDM_SETTINGS:
-				case IDC_OPEN_SETTINGS:
 				case IDM_TRAY_SETTINGS:
 				{
 					_r_settings_createwindow (hwnd, &SettingsProc, 0);

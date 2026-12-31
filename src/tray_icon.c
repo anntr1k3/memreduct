@@ -28,7 +28,7 @@ static VOID _app_fontinit (
 	_r_str_copy (logfont->lfFaceName, LF_FACESIZE, L"Segoe UI");
 
 	logfont->lfHeight = _r_dc_fontsizetoheight (8, dpi_value);
-	logfont->lfWeight = FW_SEMIBOLD;
+	logfont->lfWeight = FW_NORMAL;
 	logfont->lfCharSet = DEFAULT_CHARSET;
 	logfont->lfQuality = CLEARTYPE_QUALITY;
 }
@@ -97,7 +97,6 @@ HICON _app_iconcreate (
 	else if (percent >= _app_getwarningvalue ())
 	{
 		bg_color = TRAY_COLOR_WARNING;
-		text_color = RGB (30, 25, 16);
 	}
 
 	// set tray text

@@ -110,7 +110,6 @@
 #define IDC_HISTORY 206
 #define IDC_HISTORY_CLEAR 207
 #define IDC_PAUSE_NOW 208
-#define IDC_OPEN_SETTINGS 209
 
 // Strings
 #define IDS_UPDATE_NO 1
