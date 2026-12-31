@@ -13,6 +13,12 @@ static ACTIVITY_ENTRY history[HISTORY_LIMIT];
 static ULONG next_entry, entries;
 static HWND page;
 static ULONG displayed_pause;
+static SESSION_STATS session;
+
+const SESSION_STATS *_app_session (void)
+{
+	return &session;
+}
 
 static VOID _app_showpause (void)
 {
@@ -24,13 +30,31 @@ static VOID _app_showpause (void)
 	}
 }
 
-static VOID _app_activityrow (HWND list, INT row, const ACTIVITY_ENTRY *entry)
+VOID _app_reasontext (CLEANUP_SOURCE_ENUM source, ULONG triggers, LPWSTR text, ULONG length)
 {
 	static const struct { ULONG flag; UINT label; } names[] = {
 		{TRIGGER_RAM, IDS_TRIGGER_RAM}, {TRIGGER_AVAILABLE, IDS_TRIGGER_LOW},
 		{TRIGGER_COMMIT, IDS_TRIGGER_COMMIT}, {TRIGGER_STANDBY, IDS_TRIGGER_STANDBY},
 		{TRIGGER_INTERVAL, IDS_TRIGGER_INTERVAL}
 	};
+	text[0] = 0;
+	if (source == SOURCE_AUTO)
+	{
+		for (ULONG i = 0; i < RTL_NUMBER_OF (names); ++i)
+		{
+			if (triggers & names[i].flag)
+				_r_str_appendformat (text, length, L"%s%s", text[0] ? L" + " : L"", _r_locale_getstring (names[i].label));
+		}
+	}
+	else
+	{
+		_r_str_copy (text, length, _r_locale_getstring (
+			source == SOURCE_HOTKEY ? IDS_REGIONS_HOTKEY : IDS_REGIONS_MANUAL));
+	}
+}
+
+static VOID _app_activityrow (HWND list, INT row, const ACTIVITY_ENTRY *entry)
+{
 	const CLEANUP_RESULT *result = &entry->result;
 	const SYSTEMTIME *time = &result->completed;
 	WCHAR text[160];
@@ -40,21 +64,7 @@ static VOID _app_activityrow (HWND list, INT row, const ACTIVITY_ENTRY *entry)
 	item.pszText = text;
 	_r_str_printf (text, RTL_NUMBER_OF (text), L"%02u:%02u:%02u", time->wHour, time->wMinute, time->wSecond);
 	ListView_InsertItem (list, &item);
-
-	text[0] = 0;
-	if (entry->source == SOURCE_AUTO)
-	{
-		for (ULONG i = 0; i < RTL_NUMBER_OF (names); ++i)
-		{
-			if (entry->triggers & names[i].flag)
-				_r_str_appendformat (text, RTL_NUMBER_OF (text), L"%s%s", text[0] ? L" + " : L"", _r_locale_getstring (names[i].label));
-		}
-	}
-	else
-	{
-		_r_str_copy (text, RTL_NUMBER_OF (text), _r_locale_getstring (
-			entry->source == SOURCE_HOTKEY ? IDS_REGIONS_HOTKEY : IDS_REGIONS_MANUAL));
-	}
+	_app_reasontext (entry->source, entry->triggers, text, RTL_NUMBER_OF (text));
 	ListView_SetItemText (list, row, 1, text);
 
 	if (result->measured)
@@ -92,6 +102,16 @@ VOID _app_activityadd (const APP_CLEANUP_CONTEXT *context)
 	entry->result = context->result;
 	entry->source = context->src;
 	entry->triggers = context->triggers;
+	session.last = entry->result;
+	session.source = entry->source;
+	session.triggers = entry->triggers;
+	session.last_tick = GetTickCount64 ();
+	++session.count;
+	if (entry->result.measured && (entry->result.attempted & ~entry->result.failed))
+	{
+		++session.measured;
+		session.released += entry->result.released;
+	}
 	next_entry = (next_entry + 1) % HISTORY_LIMIT;
 	if (entries < HISTORY_LIMIT)
 		++entries;
@@ -169,6 +189,7 @@ BOOLEAN _app_activitymessage (HWND hwnd, UINT msg, WPARAM wparam)
 		if (id == IDC_HISTORY_CLEAR && HIWORD (wparam) == BN_CLICKED)
 		{
 			entries = next_entry = 0;
+			session.last_tick = 0;
 			_app_activityrefresh ();
 		}
 		else if (id == IDC_LOW_ENABLE && HIWORD (wparam) == BN_CLICKED)

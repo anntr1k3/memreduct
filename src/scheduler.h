@@ -18,5 +18,7 @@ ULONG _app_getstandbylimitvalue (void);
 VOID _app_resetautoreductinterval (void);
 VOID _app_recordcleanup (CLEANUP_RESULT result, ULONG triggers);
 BOOLEAN _app_needsstandby (void);
+ULONG _app_autotriggers (ULONG64 total_bytes);
+ULONG _app_intervalleft (void);
 ULONG _app_schedule (const APP_MEMORY_SNAPSHOT *snapshot, PULONG triggers);
 VOID _app_schedulefailed (void);

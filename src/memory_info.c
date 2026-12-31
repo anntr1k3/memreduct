@@ -63,6 +63,8 @@ BOOLEAN _app_snapshot (APP_MEMORY_SNAPSHOT *snapshot, BOOLEAN query_standby)
 			standby += list.PageCountByPriority[i];
 		snapshot->standby_low = (ULONG)(list.PageCountByPriority[0] * 100ULL / total);
 		snapshot->standby_all = (ULONG)(standby * 100ULL / total);
+		snapshot->standby_bytes = standby * page_size;
+		snapshot->priority0_bytes = (ULONG64)list.PageCountByPriority[0] * page_size;
 	}
 
 	if (NT_SUCCESS (NtQuerySystemInformation (SystemFileCacheInformation, &cache, sizeof (cache), NULL)))

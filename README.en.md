@@ -14,6 +14,15 @@ Sign in to GitHub and download the `memreduct-x64` artifact from a successful `m
 
 For isolated portable settings, create an empty `memreduct.ini` beside the executable before first launch. Otherwise the application shares the existing `%APPDATA%\Henry++\Mem Reduct` configuration. Press **F2** for settings or **F1** for build details. Cleanup requires elevation.
 
+## View menu
+
+Choose which of seven groups to display. The window adjusts its height and remembers your selection. Hide **Standby memory** and **Last cleanup** to restore the classic three groups.
+
+- **Standby memory** shows total standby bytes, the priority 0 subset and standby as a percentage of physical RAM. Windows can reuse this memory.
+- **Last cleanup** shows the result, elapsed time and triggers. A dash means no data is available.
+- **Automatic cleanup** shows status, RAM usage threshold, cooldown and the periodic countdown. The countdown excludes sleep and resets after each attempt.
+- **Session statistics** counts attempts. Total and average reductions include only measured attempts with at least one successful region. The same memory can be released repeatedly. Clearing history hides the last cleanup but retains session totals until exit.
+
 ## Cleanup profiles
 
 Under **Settings → Memory cleaning**, select Manual, Automatic or Hotkey before editing the region list. An empty selection disables that profile. Each profile initially inherits `ReductMask2` and saves edits to `ManualCleanupMask`, `AutomaticCleanupMask` or `HotkeyCleanupMask`. CLI cleanup uses separate masks.

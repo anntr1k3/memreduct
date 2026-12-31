@@ -80,36 +80,60 @@ BOOLEAN _app_needsstandby (void)
 	return _r_config_getboolean (L"AutoreductStandbyEnable", FALSE, NULL);
 }
 
-ULONG _app_schedule (const APP_MEMORY_SNAPSHOT *snapshot, PULONG triggers)
+ULONG _app_intervalleft (void)
+{
+	ULONG64 now;
+	ULONG interval = _app_getintervalvalue () * 60;
+	if (!interval_clock.initialized || !QueryUnbiasedInterruptTime (&now) || now < interval_clock.start)
+		return MAXULONG;
+	ULONG64 elapsed = (now - interval_clock.start) / 10000000ULL;
+	return elapsed >= interval ? 0 : interval - (ULONG)elapsed;
+}
+
+static AUTO_INPUT _app_autosettings (ULONG64 total_bytes)
 {
 	AUTO_INPUT input = {0};
+	input.regions = _app_autoregions (&input.inherited_regions);
+	input.allow_freezes = _r_config_getboolean (L"IsAllowStandbyListCleanup", FALSE, NULL);
+	input.interval_due = _r_config_getboolean (L"AutoreductIntervalEnable", FALSE, NULL);
+	input.physical_high = _r_config_getboolean (L"AutoreductEnable", FALSE, NULL);
+	// A portable profile can move to a machine with less physical RAM.
+	input.available_low = _r_config_getboolean (L"AvailableLimitEnable", FALSE, NULL) &&
+		!_app_availablelow (total_bytes, _app_availablelimit ());
+	input.commit_limit = _r_config_getboolean (L"AutoreductCommittedEnable", FALSE, NULL) ? _app_getcommittedlimitvalue () : 0;
+	input.standby_limit = _app_needsstandby () ? _app_getstandbylimitvalue () : 0;
+	return input;
+}
+
+// Evaluate a synthetic sample at all thresholds without touching live latches.
+ULONG _app_autotriggers (ULONG64 total_bytes)
+{
+	AUTO_INPUT input = _app_autosettings (total_bytes);
+	AUTO_STATE state = {0};
+	input.cooldown_due = TRUE;
+	input.commit = input.standby_all = input.standby_low = 100;
+	_app_evaluateauto (&state, &input);
+	return state.triggers;
+}
+
+ULONG _app_schedule (const APP_MEMORY_SNAPSHOT *snapshot, PULONG triggers)
+{
 	ULONG64 now;
 
 	*triggers = 0;
 	if (!QueryUnbiasedInterruptTime (&now))
 		return 0;
 
-	input.regions = _app_autoregions (&input.inherited_regions);
-	input.allow_freezes = _r_config_getboolean (L"IsAllowStandbyListCleanup", FALSE, NULL);
-	input.interval_due = _r_config_getboolean (L"AutoreductIntervalEnable", FALSE, NULL) &&
+	AUTO_INPUT input = _app_autosettings (snapshot->memory.physical_memory.total_bytes);
+	input.interval_due = input.interval_due &&
 		_app_elapsed (&interval_clock, now, _app_getintervalvalue () * 60, FALSE);
-	input.physical_high = _r_config_getboolean (L"AutoreductEnable", FALSE, NULL) &&
+	input.physical_high = input.physical_high &&
 		snapshot->memory.physical_memory.percent >= _app_getlimitvalue ();
-	if (_r_config_getboolean (L"AvailableLimitEnable", FALSE, NULL))
-	{
-		ULONG limit = _app_availablelimit ();
-		// A portable profile can move to a machine with less physical RAM.
-		input.available_low = !_app_availablelow (snapshot->memory.physical_memory.total_bytes, limit) &&
-			_app_availablelow (snapshot->memory.physical_memory.free_bytes, limit);
-	}
+	input.available_low = input.available_low &&
+		_app_availablelow (snapshot->memory.physical_memory.free_bytes, _app_availablelimit ());
 	if (!input.physical_high && !input.available_low)
 		ineffective = 0;
 	input.cooldown_due = _app_elapsed (&cooldown_clock, now, _app_effectivecooldown (), TRUE);
-
-	if (_r_config_getboolean (L"AutoreductCommittedEnable", FALSE, NULL))
-		input.commit_limit = _app_getcommittedlimitvalue ();
-	if (_app_needsstandby ())
-		input.standby_limit = _app_getstandbylimitvalue ();
 
 	input.commit = snapshot->committed;
 	input.standby_all = snapshot->standby_all;

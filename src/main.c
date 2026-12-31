@@ -15,6 +15,9 @@
 #include "cleanup_worker.h"
 #include "status.h"
 #include "activity.h"
+#include "overview.h"
+
+#define WM_REFRESH_OVERVIEW (WM_APP + 42)
 
 static ULONG previous_percent = MAXULONG;
 
@@ -237,13 +240,12 @@ VOID _app_updateinfo (
 )
 {
 	R_MEMORY_INFO mem_info;
-	WCHAR buffer[0x80];
 	HICON hicon = NULL;
-	ULONG percent = 0;
+	BOOLEAN show = _r_wnd_isvisible (hwnd, TRUE);
 	APP_MEMORY_SNAPSHOT snapshot;
 	BOOLEAN schedule = is_autoclean && !cleanup_in_progress && !shutdown_requested && _r_sys_iselevated ();
 
-	if (!_app_snapshot (&snapshot, schedule && _app_needsstandby ()))
+	if (!_app_snapshot (&snapshot, (schedule && _app_needsstandby ()) || (show && _app_showstandby ())))
 		return;
 	mem_info = snapshot.memory;
 
@@ -276,59 +278,8 @@ VOID _app_updateinfo (
 		mem_info.system_cache.percent_f
 	);
 
-	if (!_r_wnd_isvisible (hwnd, FALSE))
-		return;
-
-	// set item lparam information
-	for (INT i = 0; i < _r_listview_getitemcount (hwnd, IDC_LISTVIEW); i++)
-	{
-		if (i < 3)
-		{
-			percent = mem_info.physical_memory.percent;
-		}
-		else if (i < 6)
-		{
-			percent = mem_info.page_file.percent;
-		}
-		else if (i < 9)
-		{
-			percent = mem_info.system_cache.percent;
-		}
-
-		_r_listview_setitem (hwnd, IDC_LISTVIEW, i, 0, NULL, I_DEFAULT, I_DEFAULT, (LPARAM)percent);
-	}
-
-	// physical memory
-	_r_str_printf (buffer, RTL_NUMBER_OF (buffer), L"%" TEXT (PR_DOUBLE) L"%%", mem_info.physical_memory.percent_f);
-	_r_listview_setitem (hwnd, IDC_LISTVIEW, 0, 1, buffer, I_DEFAULT, I_DEFAULT, I_DEFAULT);
-
-	_r_format_bytesize64 (buffer, RTL_NUMBER_OF (buffer), mem_info.physical_memory.free_bytes);
-	_r_listview_setitem (hwnd, IDC_LISTVIEW, 1, 1, buffer, I_DEFAULT, I_DEFAULT, I_DEFAULT);
-
-	_r_format_bytesize64 (buffer, RTL_NUMBER_OF (buffer), mem_info.physical_memory.total_bytes);
-	_r_listview_setitem (hwnd, IDC_LISTVIEW, 2, 1, buffer, I_DEFAULT, I_DEFAULT, I_DEFAULT);
-
-	// pagefile
-	_r_str_printf (buffer, RTL_NUMBER_OF (buffer), L"%" TEXT (PR_DOUBLE) L"%%", mem_info.page_file.percent_f);
-	_r_listview_setitem (hwnd, IDC_LISTVIEW, 3, 1, buffer, I_DEFAULT, I_DEFAULT, I_DEFAULT);
-
-	_r_format_bytesize64 (buffer, RTL_NUMBER_OF (buffer), mem_info.page_file.free_bytes);
-	_r_listview_setitem (hwnd, IDC_LISTVIEW, 4, 1, buffer, I_DEFAULT, I_DEFAULT, I_DEFAULT);
-
-	_r_format_bytesize64 (buffer, RTL_NUMBER_OF (buffer), mem_info.page_file.total_bytes);
-	_r_listview_setitem (hwnd, IDC_LISTVIEW, 5, 1, buffer, I_DEFAULT, I_DEFAULT, I_DEFAULT);
-
-	// system cache
-	_r_str_printf (buffer, RTL_NUMBER_OF (buffer), L"%" TEXT (PR_DOUBLE) L"%%", mem_info.system_cache.percent_f);
-	_r_listview_setitem (hwnd, IDC_LISTVIEW, 6, 1, buffer, I_DEFAULT, I_DEFAULT, I_DEFAULT);
-
-	_r_format_bytesize64 (buffer, RTL_NUMBER_OF (buffer), mem_info.system_cache.free_bytes);
-	_r_listview_setitem (hwnd, IDC_LISTVIEW, 7, 1, buffer, I_DEFAULT, I_DEFAULT, I_DEFAULT);
-
-	_r_format_bytesize64 (buffer, RTL_NUMBER_OF (buffer), mem_info.system_cache.total_bytes);
-	_r_listview_setitem (hwnd, IDC_LISTVIEW, 8, 1, buffer, I_DEFAULT, I_DEFAULT, I_DEFAULT);
-
-	_r_listview_redraw (hwnd, IDC_LISTVIEW);
+	if (show)
+		_app_overviewupdate (hwnd, &snapshot);
 }
 
 VOID CALLBACK _app_timercallback (
@@ -1065,14 +1016,6 @@ INT_PTR CALLBACK SettingsProc (
 	return FALSE;
 }
 
-VOID _app_resizecolumns (
-	_In_ HWND hwnd
-)
-{
-	_r_listview_setcolumn (hwnd, IDC_LISTVIEW, 0, NULL, -50);
-	_r_listview_setcolumn (hwnd, IDC_LISTVIEW, 1, NULL, -50);
-}
-
 VOID _app_initialize (
 	_In_opt_ HWND hwnd
 )
@@ -1104,19 +1047,6 @@ VOID _app_initialize (
 
 	_r_listview_addcolumn (hwnd, IDC_LISTVIEW, 0, NULL, 10, LVCFMT_RIGHT);
 	_r_listview_addcolumn (hwnd, IDC_LISTVIEW, 1, NULL, 10, LVCFMT_LEFT);
-
-	_app_resizecolumns (hwnd);
-
-	// configure listview
-	for (INT i = 0, k = 0; i < 3; i++)
-	{
-		_r_listview_addgroup (hwnd, IDC_LISTVIEW, i, _r_locale_getstring (IDS_GROUP_1 + i), 0, LVGS_COLLAPSIBLE, LVGS_COLLAPSIBLE);
-
-		for (INT j = 0; j < 3; j++)
-		{
-			_r_listview_additem (hwnd, IDC_LISTVIEW, k++, _r_locale_getstring (IDS_ITEM_1 + j), I_DEFAULT, i, 0);
-		}
-	}
 
 	// settings
 	_r_settings_addpage (IDD_SETTINGS_GENERAL, IDS_SETTINGS_GENERAL);
@@ -1202,7 +1132,8 @@ INT_PTR CALLBACK DlgProc (
 			if (hmenu)
 			{
 				_r_menu_setitemtext (hmenu, 0, TRUE, _r_locale_getstring (IDS_FILE));
-				_r_menu_setitemtext (hmenu, 1, TRUE, _r_locale_getstring (IDS_HELP));
+				_r_menu_setitemtext (hmenu, 1, TRUE, _r_locale_getstring (IDS_VIEW));
+				_r_menu_setitemtext (hmenu, 2, TRUE, _r_locale_getstring (IDS_HELP));
 
 				_r_menu_setitemtextformat (hmenu, IDM_SETTINGS, FALSE, L"%s...\tF2", _r_locale_getstring (IDS_SETTINGS));
 				_r_menu_setitemtext (hmenu, IDM_EXIT, FALSE, _r_locale_getstring (IDS_EXIT));
@@ -1210,17 +1141,8 @@ INT_PTR CALLBACK DlgProc (
 				_r_menu_setitemtextformat (hmenu, IDM_ABOUT, FALSE, L"%s\tF1", _r_locale_getstring (IDS_ABOUT));
 			}
 
-			// configure listview
-			for (INT i = 0, k = 0; i < 3; i++)
-			{
-				_r_listview_setgroup (hwnd, IDC_LISTVIEW, i, _r_locale_getstring (IDS_GROUP_1 + i), 0, 0);
-
-				for (INT j = 0; j < 3; j++)
-				{
-					_r_listview_setitem (hwnd, IDC_LISTVIEW, k++, 0, _r_locale_getstring (IDS_ITEM_1 + j), I_DEFAULT, I_DEFAULT, I_DEFAULT);
-				}
-			}
-
+			_app_overviewbuild (hwnd, 0);
+			_app_updateinfo (hwnd, FALSE);
 			_app_cleanbutton (hwnd);
 
 			break;
@@ -1231,7 +1153,7 @@ INT_PTR CALLBACK DlgProc (
 			_app_iconinit (_r_dc_gettaskbardpi ());
 			_app_iconredraw (hwnd);
 
-			_app_resizecolumns (hwnd);
+			_app_overviewsize (hwnd);
 
 			if (!_r_sys_iselevated ())
 				_r_button_setmargins (hwnd, IDC_CLEAN, LOWORD (wparam));
@@ -1267,10 +1189,14 @@ INT_PTR CALLBACK DlgProc (
 		case WM_SHOWWINDOW:
 		{
 			if (wparam)
-				_app_iconredraw (hwnd);
+				PostMessageW (hwnd, WM_REFRESH_OVERVIEW, 0, 0);
 
 			break;
 		}
+
+		case WM_REFRESH_OVERVIEW:
+			_app_iconredraw (hwnd);
+			break;
 
 		case WM_NOTIFY:
 		{
@@ -1298,6 +1224,8 @@ INT_PTR CALLBACK DlgProc (
 						case CDDS_ITEMPREPAINT:
 						{
 							value = (ULONG)lpnmlv->nmcd.lItemlParam;
+							if (value > 100)
+								break;
 
 							if (value >= _app_getdangervalue ())
 							{
@@ -1416,6 +1344,13 @@ INT_PTR CALLBACK DlgProc (
 		case WM_COMMAND:
 		{
 			INT ctrl_id = LOWORD (wparam);
+
+			if (ctrl_id >= IDM_VIEW_RAM && ctrl_id <= IDM_VIEW_SESSION)
+			{
+				_app_overviewbuild (hwnd, ctrl_id);
+				_app_updateinfo (hwnd, FALSE);
+				break;
+			}
 
 			switch (ctrl_id)
 			{

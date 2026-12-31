@@ -8,6 +8,7 @@
 #include "cleanup_policy.h"
 #include "cleanup_worker.h"
 #include "activity.h"
+#include "overview.h"
 #include <stdio.h>
 
 #define CHECK(expr) do { if (!(expr)) { fprintf (stderr, "Line %d: %s\n", __LINE__, #expr); return 1; } ++checks; } while (0)
@@ -71,6 +72,7 @@ int main (int argc, char **argv)
 		CHECK (_app_autoregions (&inherited) == REDUCT_WORKINGSET && !inherited);
 		CHECK (_app_regionmask (SOURCE_HOTKEY) == REDUCT_SYSTEMFILECACHE);
 		CHECK (_r_config_getulong (L"ReductMask2", 0, NULL) == REDUCT_WORKINGSET);
+		CHECK (_r_config_getulong (L"OverviewGroups", 0, NULL) == 64);
 		printf ("%u reload checks passed\n", checks);
 		return 0;
 	}
@@ -88,7 +90,6 @@ int main (int argc, char **argv)
 	CHECK (GetWindowRect (GetDlgItem (main_window, IDC_LISTVIEW), &list_rect));
 	CHECK (GetWindowRect (GetDlgItem (main_window, IDC_CLEAN), &clean_rect));
 	CHECK (list_rect.bottom < clean_rect.top && list_rect.left == clean_rect.left && list_rect.right == clean_rect.right);
-	DestroyWindow (main_window);
 	CHECK (_app_snapshot (&snapshot, FALSE));
 	CHECK (snapshot.standby_low == MAXULONG && snapshot.standby_all == MAXULONG);
 	CHECK (_app_snapshot (&snapshot, TRUE));
@@ -98,10 +99,45 @@ int main (int argc, char **argv)
 	CHECK (snapshot.memory.page_file.percent <= 100);
 	CHECK (snapshot.memory.system_cache.percent <= 100);
 	CHECK (snapshot.standby_low <= snapshot.standby_all);
+	CHECK (snapshot.priority0_bytes <= snapshot.standby_bytes && snapshot.standby_bytes <= physical.total_bytes);
+	CHECK (snapshot.standby_all == MAXULONG || snapshot.standby_all == snapshot.standby_bytes * 100 / physical.total_bytes);
 
 	// The executable and its portable INI live in a fresh temporary directory.
 	_r_app_initialize_controls ();
 	_r_app_initialize_components ();
+	HWND overview = GetDlgItem (main_window, IDC_LISTVIEW);
+	HMENU view = GetSubMenu (GetMenu (main_window), 1);
+	_r_listview_setstyle (main_window, IDC_LISTVIEW, LVS_EX_DOUBLEBUFFER, TRUE);
+	_r_listview_addcolumn (main_window, IDC_LISTVIEW, 0, NULL, 10, LVCFMT_RIGHT);
+	_r_listview_addcolumn (main_window, IDC_LISTVIEW, 1, NULL, 10, LVCFMT_LEFT);
+	_app_overviewbuild (main_window, 0);
+	CHECK (ListView_GetItemCount (overview) == 15 && _app_showstandby ());
+	CHECK (GetMenuState (view, IDM_VIEW_LAST, MF_BYCOMMAND) & MF_CHECKED);
+	CHECK (!(GetMenuState (view, IDM_VIEW_AUTO, MF_BYCOMMAND) & MF_CHECKED));
+	RECT expanded;
+	CHECK (GetWindowRect (overview, &expanded) && expanded.bottom - expanded.top > list_rect.bottom - list_rect.top);
+	APP_MEMORY_SNAPSHOT sample = snapshot;
+	sample.standby_all = 25;
+	sample.standby_bytes = 2ULL << 30;
+	sample.priority0_bytes = 64ULL << 20;
+	_app_overviewupdate (main_window, &sample);
+	ListView_GetItemText (overview, 11, 1, title, RTL_NUMBER_OF (title));
+	CHECK (!wcscmp (title, L"25%"));
+	ListView_GetItemText (overview, 12, 1, title, RTL_NUMBER_OF (title));
+	CHECK (!wcscmp (title, L"-"));
+	sample.standby_all = MAXULONG;
+	_app_overviewupdate (main_window, &sample);
+	ListView_GetItemText (overview, 9, 1, title, RTL_NUMBER_OF (title));
+	CHECK (!wcscmp (title, L"-"));
+	_app_overviewbuild (main_window, IDM_VIEW_AUTO);
+	_app_overviewbuild (main_window, IDM_VIEW_SESSION);
+	CHECK (ListView_GetItemCount (overview) == 22);
+	CHECK (!_app_autotriggers (physical.total_bytes));
+	_r_config_setboolean (L"AutoreductIntervalEnable", TRUE, NULL);
+	_app_resetautoreductinterval ();
+	CHECK (_app_autotriggers (physical.total_bytes) == TRIGGER_INTERVAL);
+	CHECK (_app_intervalleft () > 0 && _app_intervalleft () <= _app_getintervalvalue () * 60);
+	_r_config_setboolean (L"AutoreductIntervalEnable", FALSE, NULL);
 	_r_config_setulong (L"ReductMask2", REDUCT_WORKINGSET, NULL);
 	CHECK (_app_regionmask (SOURCE_MANUAL) == REDUCT_WORKINGSET);
 	CHECK (_app_regionmask (SOURCE_AUTO) == REDUCT_WORKINGSET);
@@ -179,12 +215,19 @@ int main (int argc, char **argv)
 	context.triggers = TRIGGER_AVAILABLE | TRIGGER_RAM;
 	context.result.attempted = REDUCT_WORKINGSET;
 	context.result.measured = TRUE;
+	context.result.released = 1024;
 	for (ULONG i = 0; i < HISTORY_LIMIT + 3; ++i)
 	{
 		context.result.duration_ms = i;
 		_app_activityadd (&context);
 	}
 	SendMessageW (dialog, WM_SHOWWINDOW, TRUE, 0);
+	CHECK (_app_session ()->count == 53 && _app_session ()->released == 53 * 1024);
+	_app_overviewupdate (main_window, &snapshot);
+	ListView_GetItemText (overview, 14, 1, title, RTL_NUMBER_OF (title));
+	CHECK (wcsstr (title, L" + ") != NULL);
+	ListView_GetItemText (overview, 19, 1, title, RTL_NUMBER_OF (title));
+	CHECK (!wcscmp (title, L"53"));
 	CHECK (GetDlgItemTextW (dialog, IDC_HISTORY_TITLE, title, RTL_NUMBER_OF (title)) &&
 		!wcscmp (title, _r_locale_getstring (IDS_HISTORY_TITLE)));
 	CHECK (ListView_GetItemCount (list) == HISTORY_LIMIT);
@@ -197,6 +240,19 @@ int main (int argc, char **argv)
 	CHECK (wcsstr (cell, L" + ") != NULL);
 	SendDlgItemMessageW (dialog, IDC_HISTORY_CLEAR, BM_CLICK, 0, 0);
 	CHECK (!ListView_GetItemCount (list));
+	CHECK (!_app_session ()->last_tick && _app_session ()->count == 53);
+	APP_CLEANUP_CONTEXT failed = context;
+	failed.result.failed = failed.result.attempted;
+	_app_activityadd (&failed);
+	CHECK (_app_session ()->count == 54 && _app_session ()->measured == 53);
+	for (UINT id = IDM_VIEW_RAM; id <= IDM_VIEW_SESSION; ++id)
+		_app_overviewbuild (main_window, id);
+	CHECK (!_app_showstandby () && ListView_GetItemCount (overview) == 3);
+	CHECK (GetMenuState (view, IDM_VIEW_SESSION, MF_BYCOMMAND) & MF_GRAYED);
+	_app_overviewupdate (main_window, &snapshot);
+	ListView_GetItemText (overview, 0, 1, title, RTL_NUMBER_OF (title));
+	CHECK (!wcscmp (title, L"54"));
+	DestroyWindow (main_window);
 	DestroyWindow (parent);
 
 	CHECK (!_app_availablelow (512ULL << 20, 512));

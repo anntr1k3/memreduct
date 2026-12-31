@@ -7,6 +7,7 @@ typedef struct _APP_MEMORY_SNAPSHOT
 	ULONG committed;
 	ULONG standby_low;
 	ULONG standby_all;
+	ULONG64 standby_bytes, priority0_bytes;
 } APP_MEMORY_SNAPSHOT;
 
 BOOLEAN _app_physical (PR_MEMORY_OBJECT physical);
