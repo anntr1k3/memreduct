@@ -670,6 +670,12 @@ INT_PTR CALLBACK SettingsProc (
 					_app_regionchanged (hwnd, (LPNMLISTVIEW)lparam);
 					break;
 				}
+
+				case LVN_GETINFOTIPW:
+				{
+					_app_regioninfotip (hwnd, (LPNMLVGETINFOTIPW)lparam);
+					break;
+				}
 			}
 
 			break;

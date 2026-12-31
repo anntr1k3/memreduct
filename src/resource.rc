@@ -393,6 +393,14 @@ STRINGTABLE
 	IDS_EXCLUDED_NOTE "Manual and hotkey cleanups remain available while automatic cleanup is paused."
 	IDS_VIEW_PAUSED "Paused"
 	IDS_TRAYMETRIC_HINT "Tray icon metric:"
+	IDS_TIP_WORKINGSET "Trims inactive pages from running processes to standby or pagefile. Safe for automatic cleanup."
+	IDS_TIP_SYSTEMFILECACHE "Trims the Windows system file cache working set. Safe for automatic cleanup."
+	IDS_TIP_MODIFIEDFILECACHE "Flushes dirty file system buffers to disk on all volumes. Manual or hotkey only; excluded from automatic cleanup."
+	IDS_TIP_MODIFIEDLIST "Writes modified RAM pages to the pagefile. May cause brief system freezes; use with caution."
+	IDS_TIP_STANDBYLIST "Drops all cached standby pages from RAM. May cause brief freezes and slower app reloads; use with caution."
+	IDS_TIP_STANDBYLISTPRIORITY0 "Drops only lowest-priority (0) cached standby pages. Safe for automatic cleanup without noticeable freezes."
+	IDS_TIP_REGISTRYCACHE "Flushes cached Windows registry hives from memory (Windows 8.1+)."
+	IDS_TIP_COMBINEMEMORYLISTS "Deduplicates identical memory pages across processes to save RAM (Windows 10+)."
 }
 
 //

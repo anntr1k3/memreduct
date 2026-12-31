@@ -233,6 +233,27 @@ int main (int argc, char **argv)
 	_app_localizeregions (dialog);
 	list = GetDlgItem (dialog, IDC_REGIONS);
 	CHECK (ListView_GetItemCount (list) == 8);
+	for (INT i = 0; i < 8; ++i)
+	{
+		WCHAR tip_buf[256] = {0};
+		NMLVGETINFOTIPW tip = {0};
+		tip.hdr.idFrom = IDC_REGIONS;
+		tip.iItem = i;
+		tip.pszText = tip_buf;
+		tip.cchTextMax = RTL_NUMBER_OF (tip_buf);
+		_app_regioninfotip (dialog, &tip);
+		CHECK (tip_buf[0] != UNICODE_NULL);
+	}
+	{
+		WCHAR tip_buf[32] = L"unchanged";
+		NMLVGETINFOTIPW tip = {0};
+		tip.hdr.idFrom = IDC_REGIONS;
+		tip.iItem = 99;
+		tip.pszText = tip_buf;
+		tip.cchTextMax = RTL_NUMBER_OF (tip_buf);
+		_app_regioninfotip (dialog, &tip);
+		CHECK (!wcscmp (tip_buf, L"unchanged"));
+	}
 	CHECK (_app_regionsource (dialog) == SOURCE_MANUAL && ListView_GetCheckState (list, 0));
 	SendDlgItemMessageW (dialog, IDC_REGIONS_AUTO, BM_CLICK, 0, 0);
 	CHECK (_app_regionsource (dialog) == SOURCE_AUTO && !ListView_GetCheckState (list, 0) && ListView_GetCheckState (list, 1));

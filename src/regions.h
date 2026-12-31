@@ -21,4 +21,5 @@ VOID _app_initregions (HWND hwnd);
 VOID _app_localizeregions (HWND hwnd);
 VOID _app_refreshregions (HWND hwnd);
 VOID _app_regionchanged (HWND hwnd, const NMLISTVIEW *change);
+VOID _app_regioninfotip (HWND hwnd, LPNMLVGETINFOTIPW tip);
 VOID _app_describeregions (ULONG mask, LPWSTR text, ULONG count);

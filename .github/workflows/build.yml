@@ -65,6 +65,7 @@ jobs:
         run: |
           ./memreduct/tests/run.ps1
           ./memreduct/tests/status.ps1 -Executable ./memreduct/bin/64/memreduct.exe
+          ./memreduct/tests/check_lng.ps1
 
       - name: Package release archive
         shell: pwsh
