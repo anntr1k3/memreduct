@@ -53,15 +53,15 @@ IDM_TRAY MENU
 //
 // Dialog resources
 //
-IDD_MAIN DIALOGEX 0, 0, 224, 214
+IDD_MAIN DIALOGEX 0, 0, 236, 222
 STYLE WS_POPUPWINDOW | WS_MINIMIZEBOX | WS_CAPTION | DS_SHELLFONT | DS_MODALFRAME | NOT WS_VISIBLE
-CAPTION APP_NAME
+CAPTION APP_DISPLAY_NAME
 MENU IDM_MAIN
-FONT 8, "Ms Shell Dlg"
+FONT 9, "Segoe UI"
 {
-	CONTROL			"", IDC_LISTVIEW, WC_LISTVIEW, NOT WS_BORDER | LVS_SHOWSELALWAYS | LVS_REPORT | LVS_NOCOLUMNHEADER, 8, 8, 208, 174
-
-	PUSHBUTTON		"", IDC_CLEAN, 8, 192, 208, 14, BS_CENTER | BS_VCENTER
+	CONTROL			"", IDC_LISTVIEW, WC_LISTVIEW, NOT WS_BORDER | LVS_SHOWSELALWAYS | LVS_REPORT | LVS_NOCOLUMNHEADER, 8, 6, 220, 180
+	PUSHBUTTON		"", IDC_OPEN_SETTINGS, 8, 192, 82, 21
+	DEFPUSHBUTTON	"", IDC_CLEAN, 96, 192, 132, 21, BS_CENTER | BS_VCENTER
 }
 
 IDD_SETTINGS_GENERAL DIALOGEX 0, 0, 260, 218
@@ -320,6 +320,10 @@ STRINGTABLE
 	IDS_HISTORY_FAILED "Failed"
 	IDS_HISTORY_PARTIAL "Partial"
 	IDS_PAUSE_NOW "Current cooldown: %lu s"
+	IDS_CLEANING "Cleaning..."
+	IDS_EMPTY_PROFILE "Select at least one region in Settings > Memory cleaning for this profile."
+	IDS_FORK_ABOUT "Independent Windows build maintained by anntr1k3"
+	IDS_HISTORY_EMPTY "No cleanups this session"
 }
 
 //
@@ -352,14 +356,14 @@ FILEFLAGS		0x0L
 	{
 		BLOCK "040904E4"
 		{
-			VALUE "Comments", APP_COMMENT
-			VALUE "CompanyName", APP_AUTHOR
-			VALUE "FileDescription", APP_NAME
+			VALUE "Comments", "Independent fork of Mem Reduct by Henry++"
+			VALUE "CompanyName", "anntr1k3"
+			VALUE "FileDescription", APP_DISPLAY_NAME
 			VALUE "FileVersion", APP_VERSION
 			VALUE "InternalName", APP_NAME_SHORT
 			VALUE "LegalCopyright", APP_COPYRIGHT
 			VALUE "OriginalFilename", APP_NAME_SHORT ".exe"
-			VALUE "ProductName", APP_NAME
+			VALUE "ProductName", APP_DISPLAY_NAME
 			VALUE "ProductVersion", APP_VERSION
 		}
 	}

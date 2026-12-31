@@ -121,3 +121,7 @@ IDS_TRIGGER_INTERVAL=Interval
 IDS_HISTORY_FAILED=Failed
 IDS_HISTORY_PARTIAL=Partial
 IDS_PAUSE_NOW=Current cooldown: %lu s
+IDS_CLEANING=Cleaning...
+IDS_EMPTY_PROFILE=Select at least one region in Settings > Memory cleaning for this profile.
+IDS_FORK_ABOUT=Independent Windows build maintained by anntr1k3
+IDS_HISTORY_EMPTY=No cleanups this session

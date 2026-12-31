@@ -76,6 +76,7 @@ static VOID _app_activityrow (HWND list, INT row, const ACTIVITY_ENTRY *entry)
 static VOID _app_activityrefresh (void)
 {
 	HWND list = GetDlgItem (page, IDC_HISTORY);
+	_r_ctrl_setstring (page, IDC_HISTORY_TITLE, _r_locale_getstring (entries ? IDS_HISTORY_TITLE : IDS_HISTORY_EMPTY));
 	SendMessageW (list, WM_SETREDRAW, FALSE, 0);
 	ListView_DeleteAllItems (list);
 	for (ULONG row = 0; row < entries; ++row)
@@ -106,7 +107,6 @@ static VOID _app_activitylabels (void)
 	RECT rect;
 	_r_ctrl_setstring (page, IDC_LOW_ENABLE, _r_locale_getstring (IDS_LOW_ENABLE));
 	_r_ctrl_setstring (page, IDC_ADAPTIVE, _r_locale_getstring (IDS_ADAPTIVE));
-	_r_ctrl_setstring (page, IDC_HISTORY_TITLE, _r_locale_getstring (IDS_HISTORY_TITLE));
 	_r_ctrl_setstring (page, IDC_HISTORY_CLEAR, _r_locale_getstring (IDS_HISTORY_CLEAR));
 	displayed_pause = 0;
 	_app_showpause ();
@@ -151,7 +151,11 @@ BOOLEAN _app_activitymessage (HWND hwnd, UINT msg, WPARAM wparam)
 	else if (msg == WM_SHOWWINDOW)
 	{
 		if (wparam)
+		{
+			_app_activityrefresh ();
+			_app_showpause ();
 			SetTimer (page, UID, 1000, NULL);
+		}
 		else
 			KillTimer (page, UID);
 	}

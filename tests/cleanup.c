@@ -76,6 +76,15 @@ int main (int argc, char **argv)
 	}
 
 	CHECK (_app_physical (&physical) && physical.total_bytes > 0);
+	HWND main_window = CreateDialogParamW (GetModuleHandleW (NULL), MAKEINTRESOURCE (IDD_MAIN), NULL, test_regions, 0);
+	CHECK (main_window);
+	WCHAR title[128];
+	CHECK (GetWindowTextW (main_window, title, RTL_NUMBER_OF (title)) && !wcscmp (title, APP_DISPLAY_NAME));
+	RECT settings_rect, clean_rect;
+	CHECK (GetWindowRect (GetDlgItem (main_window, IDC_OPEN_SETTINGS), &settings_rect));
+	CHECK (GetWindowRect (GetDlgItem (main_window, IDC_CLEAN), &clean_rect));
+	CHECK (settings_rect.right < clean_rect.left && settings_rect.top == clean_rect.top);
+	DestroyWindow (main_window);
 	CHECK (_app_snapshot (&snapshot, FALSE));
 	CHECK (snapshot.standby_low == MAXULONG && snapshot.standby_all == MAXULONG);
 	CHECK (_app_snapshot (&snapshot, TRUE));
@@ -150,6 +159,8 @@ int main (int argc, char **argv)
 	SendMessageW (dialog, RM_LOCALIZE, IDD_SETTINGS_ACTIVITY, 0);
 	list = GetDlgItem (dialog, IDC_HISTORY);
 	CHECK (Header_GetItemCount (ListView_GetHeader (list)) == 5);
+	CHECK (GetDlgItemTextW (dialog, IDC_HISTORY_TITLE, title, RTL_NUMBER_OF (title)) &&
+		!wcscmp (title, _r_locale_getstring (IDS_HISTORY_EMPTY)));
 	CHECK (!ListView_GetItemCount (list));
 	CHECK (!_r_button_ischecked (dialog, IDC_ADAPTIVE) && !_r_button_ischecked (dialog, IDC_LOW_ENABLE));
 	CHECK (_app_availablelimit () == 1024);
@@ -169,7 +180,9 @@ int main (int argc, char **argv)
 		context.result.duration_ms = i;
 		_app_activityadd (&context);
 	}
-	SendMessageW (dialog, RM_LOCALIZE, IDD_SETTINGS_ACTIVITY, 0);
+	SendMessageW (dialog, WM_SHOWWINDOW, TRUE, 0);
+	CHECK (GetDlgItemTextW (dialog, IDC_HISTORY_TITLE, title, RTL_NUMBER_OF (title)) &&
+		!wcscmp (title, _r_locale_getstring (IDS_HISTORY_TITLE)));
 	CHECK (ListView_GetItemCount (list) == HISTORY_LIMIT);
 	WCHAR cell[64];
 	ListView_GetItemText (list, 0, 4, cell, RTL_NUMBER_OF (cell));

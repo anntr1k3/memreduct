@@ -75,7 +75,9 @@ jobs:
           Copy-Item memreduct\bin\History.txt dist\pkg\
           Copy-Item memreduct\bin\License.txt dist\pkg\
           Copy-Item memreduct\bin\Readme.txt dist\pkg\
-          Copy-Item memreduct\README.md dist\pkg\
+          Copy-Item memreduct\README.md,memreduct\README.en.md,memreduct\CHANGELOG.md dist\pkg\
+          New-Item -ItemType Directory -Path dist\pkg\images -Force | Out-Null
+          Copy-Item memreduct\images\fork.svg dist\pkg\images\
 
           Compress-Archive -Path dist\pkg\* -DestinationPath dist\memreduct-x64.zip -Force
           $hash = (Get-FileHash -Path dist\memreduct-x64.zip -Algorithm SHA256).Hash.ToLower()

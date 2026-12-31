@@ -25,6 +25,23 @@ static BOOLEAN cleanup_in_progress;
 static BOOLEAN shutdown_requested;
 static BOOLEAN timer_ready;
 
+static VOID _app_cleanbutton (HWND hwnd)
+{
+	_r_ctrl_setstring (hwnd, IDC_CLEAN, _r_locale_getstring (cleanup_thread ? IDS_CLEANING : IDS_CLEAN));
+	_r_ctrl_enable (hwnd, IDC_CLEAN, !cleanup_thread && !shutdown_requested);
+}
+
+static VOID _app_about (HWND hwnd)
+{
+	WCHAR content[640];
+	_r_str_printf (content, RTL_NUMBER_OF (content),
+		L"%s\r\n\r\n<a href=\"" APP_REPOSITORY L"\">anntr1k3/memreduct</a>\r\n"
+		L"<a href=\"https://github.com/henrypp/memreduct\">Mem Reduct (Henry++)</a>\r\n"
+		L"<a href=\"" APP_REPOSITORY L"/blob/master/LICENSE\">GNU GPL v3</a>\r\n\r\n" APP_COPYRIGHT,
+		_r_locale_getstring (IDS_FORK_ABOUT));
+	_r_show_message (hwnd, MB_OK | MB_USERICON, APP_NAME L"  " APP_VERSION, content);
+}
+
 FORCEINLINE LPCWSTR _app_getcleanupreason (
 	_In_ CLEANUP_SOURCE_ENUM src
 )
@@ -154,7 +171,11 @@ static DWORD _app_memoryclean_ex (
 
 	mask &= REDUCT_MASK_ALL;
 	if (!mask)
+	{
+		if (hwnd && !is_silent && src != SOURCE_AUTO)
+			_r_tray_popup (hwnd, &GUID_TrayIcon, flags, APP_DISPLAY_NAME, _r_locale_getstring (IDS_EMPTY_PROFILE));
 		return ERROR_INVALID_PARAMETER;
+	}
 
 	_app_describeregions (mask, buffer_region, RTL_NUMBER_OF (buffer_region));
 
@@ -178,7 +199,10 @@ static DWORD _app_memoryclean_ex (
 
 		DWORD error = timer_ready ? _app_startworker (&cleanup_thread, &_app_cleanupthread, ctx) : ERROR_NOT_READY;
 		if (error == ERROR_SUCCESS)
+		{
+			_app_cleanbutton (hwnd);
 			return ERROR_SUCCESS;
+		}
 
 		cleanup_in_progress = FALSE;
 		_r_log (LOG_LEVEL_ERROR, NULL, L"Cleanup worker", NULL, error);
@@ -325,6 +349,7 @@ VOID CALLBACK _app_timercallback (
 	{
 		_app_recordcleanup (cleanup_context.result, cleanup_context.triggers);
 		_app_activityadd (&cleanup_context);
+		_app_cleanbutton (hwnd);
 		if (!shutdown_requested)
 			_app_finishcleanup (hwnd, cleanup_context.src, cleanup_context.result, cleanup_context.buffer_region, FALSE);
 		cleanup_in_progress = FALSE;
@@ -1141,7 +1166,7 @@ INT_PTR CALLBACK DlgProc (
 		{
 			_app_iconinit (_r_dc_gettaskbardpi ());
 
-			_r_tray_create (hwnd, &GUID_TrayIcon, RM_TRAYICON, _app_iconcreate (MAXULONG), _r_app_getname (), FALSE);
+			_r_tray_create (hwnd, &GUID_TrayIcon, RM_TRAYICON, _app_iconcreate (MAXULONG), APP_DISPLAY_NAME, FALSE);
 
 			_app_iconredraw (hwnd);
 
@@ -1160,7 +1185,7 @@ INT_PTR CALLBACK DlgProc (
 		{
 			_app_iconinit (_r_dc_gettaskbardpi ());
 
-			_r_tray_create (hwnd, &GUID_TrayIcon, RM_TRAYICON, _app_iconcreate (MAXULONG), _r_app_getname (), FALSE);
+			_r_tray_create (hwnd, &GUID_TrayIcon, RM_TRAYICON, _app_iconcreate (MAXULONG), APP_DISPLAY_NAME, FALSE);
 
 			_app_iconredraw (hwnd);
 
@@ -1196,8 +1221,9 @@ INT_PTR CALLBACK DlgProc (
 				}
 			}
 
-			// configure button
-			_r_ctrl_setstring (hwnd, IDC_CLEAN, _r_locale_getstring (IDS_CLEAN));
+			SetWindowTextW (hwnd, APP_DISPLAY_NAME);
+			_r_ctrl_setstring (hwnd, IDC_OPEN_SETTINGS, _r_locale_getstring (IDS_SETTINGS));
+			_app_cleanbutton (hwnd);
 
 			break;
 		}
@@ -1277,13 +1303,13 @@ INT_PTR CALLBACK DlgProc (
 
 							if (value >= _app_getdangervalue ())
 							{
-								lpnmlv->clrText = TRAY_COLOR_DANGER;
+								lpnmlv->clrText = _r_theme_isenabled () ? RGB (255, 134, 144) : RGB (174, 28, 56);
 
 								result = (CDRF_NOTIFYPOSTPAINT | CDRF_NEWFONT);
 							}
 							else if (value >= _app_getwarningvalue ())
 							{
-								lpnmlv->clrText = TRAY_COLOR_WARNING;
+								lpnmlv->clrText = _r_theme_isenabled () ? RGB (255, 192, 92) : RGB (139, 75, 4);
 
 								result = (CDRF_NOTIFYPOSTPAINT | CDRF_NEWFONT);
 							}
@@ -1396,6 +1422,7 @@ INT_PTR CALLBACK DlgProc (
 			switch (ctrl_id)
 			{
 				case IDM_SETTINGS:
+				case IDC_OPEN_SETTINGS:
 				case IDM_TRAY_SETTINGS:
 				{
 					_r_settings_createwindow (hwnd, &SettingsProc, 0);
@@ -1443,13 +1470,13 @@ INT_PTR CALLBACK DlgProc (
 
 				case IDM_WEBSITE:
 				{
-					_r_shell_opendefault (_r_app_getwebsite_url ());
+					_r_shell_opendefault (APP_REPOSITORY);
 					break;
 				}
 
 				case IDM_ABOUT:
 				{
-					_r_show_aboutmessage (hwnd);
+					_app_about (hwnd);
 					break;
 				}
 			}

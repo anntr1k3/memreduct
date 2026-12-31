@@ -28,7 +28,7 @@ static VOID _app_fontinit (
 	_r_str_copy (logfont->lfFaceName, LF_FACESIZE, L"Segoe UI");
 
 	logfont->lfHeight = _r_dc_fontsizetoheight (8, dpi_value);
-	logfont->lfWeight = FW_NORMAL;
+	logfont->lfWeight = FW_SEMIBOLD;
 	logfont->lfCharSet = DEFAULT_CHARSET;
 	logfont->lfQuality = CLEARTYPE_QUALITY;
 }
@@ -97,6 +97,7 @@ HICON _app_iconcreate (
 	else if (percent >= _app_getwarningvalue ())
 	{
 		bg_color = TRAY_COLOR_WARNING;
+		text_color = RGB (30, 25, 16);
 	}
 
 	// set tray text
@@ -106,7 +107,7 @@ HICON _app_iconcreate (
 
 	// draw main device context
 	prev_bmp = SelectObject (config.hdc, config.hbitmap);
-	prev_font = SelectObject (config.hdc, config.hfont);
+	prev_font = SelectObject (config.hdc, percent >= 100 && config.hfont_three ? config.hfont_three : config.hfont);
 	prev_mode = SetBkMode (config.hdc, TRANSPARENT);
 
 	_app_drawbackground (config.hdc, bg_color, bg_color, bg_color, &config.icon_size);
@@ -151,6 +152,7 @@ VOID _app_icondestroy ()
 	SAFE_DELETE_OBJECT (config.hbitmap_mask);
 	SAFE_DELETE_OBJECT (config.hbitmap);
 	SAFE_DELETE_OBJECT (config.hfont);
+	SAFE_DELETE_OBJECT (config.hfont_three);
 
 	SAFE_DELETE_DC (config.hdc_mask);
 	SAFE_DELETE_DC (config.hdc);
@@ -167,6 +169,7 @@ VOID _app_iconinit (
 	SAFE_DELETE_OBJECT (config.hbitmap_mask);
 	SAFE_DELETE_OBJECT (config.hbitmap);
 	SAFE_DELETE_OBJECT (config.hfont);
+	SAFE_DELETE_OBJECT (config.hfont_three);
 
 	SAFE_DELETE_DC (config.hdc_mask);
 	SAFE_DELETE_DC (config.hdc);
@@ -187,6 +190,19 @@ VOID _app_iconinit (
 
 	config.hdc = CreateCompatibleDC (hdc);
 	config.hdc_mask = CreateCompatibleDC (hdc);
+
+	// Fit all three digits in the actual small-icon width at each DPI.
+	if (config.hdc && config.hfont)
+	{
+		SIZE extent;
+		HGDIOBJ previous = SelectObject (config.hdc, config.hfont);
+		if (GetTextExtentPoint32W (config.hdc, L"100", 3, &extent) && extent.cx > config.icon_size.right)
+		{
+			logfont.lfHeight = -max (1, abs (logfont.lfHeight) * (config.icon_size.right - 1) / extent.cx);
+			config.hfont_three = CreateFontIndirectW (&logfont);
+		}
+		SelectObject (config.hdc, previous);
+	}
 
 	// init bitmap
 	config.hbitmap = _r_dc_createbitmap (hdc, config.icon_size.right, config.icon_size.bottom, &bits);

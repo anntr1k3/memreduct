@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="264" viewBox="0 0 1120 264" role="img" aria-labelledby="title">
+  <title id="title">Mem Reduct — Windows memory monitor by anntr1k3</title>
+  <defs>
+    <linearGradient id="bg" x2="1" y2=".3">
+      <stop stop-color="#101927"/><stop offset="1" stop-color="#093539"/>
+    </linearGradient>
+    <linearGradient id="shade" x2="0" y2="1">
+      <stop stop-color="#51e6c6" stop-opacity=".32"/><stop offset="1" stop-color="#51e6c6" stop-opacity="0"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#9cfce7" opacity=".14"/>
+    </pattern>
+  </defs>
+  <rect width="1120" height="264" rx="20" fill="url(#bg)"/>
+  <rect x="608" y="32" width="448" height="192" fill="url(#grid)"/>
+  <path d="M608 173L653 156 699 161 737 119 780 132 828 104 864 112 917 62 942 62 955 179 1000 168 1056 150V232H608Z" fill="url(#shade)"/>
+  <path d="M608 173L653 156 699 161 737 119 780 132 828 104 864 112 917 62 942 62 955 179 1000 168 1056 150" fill="none" stroke="#5ce5ca" stroke-width="5" stroke-linejoin="round"/>
+  <circle cx="1056" cy="150" r="15" fill="#5ce5ca" opacity=".2"/>
+  <circle cx="1056" cy="150" r="7" fill="#a2ffe7"/>
+  <g font-family="Segoe UI,Arial,sans-serif">
+    <text x="64" y="69" fill="#5ce5ca" font-size="21" font-weight="600" letter-spacing="3">ANNTR1K3 / WINDOWS</text>
+    <text x="59" y="151" fill="#f3fafc" font-size="78" font-weight="700" letter-spacing="-3">Mem Reduct</text>
+    <text x="64" y="205" fill="#bdd5e0" font-size="26">Memory monitoring &amp; cleanup</text>
+  </g>
+</svg>

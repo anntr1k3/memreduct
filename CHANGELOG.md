@@ -1,3 +1,14 @@
+## 3.5.3-anntr1k3.rc1 — fork release candidate
+
+- Keep the UI responsive during cleanup and finish pending work before exit.
+- Separate Manual, Automatic and Hotkey profiles while inheriting existing settings.
+- Exclude sleep from timers and add optional low-memory and adaptive cooldown controls.
+- Review the last 50 GUI cleanups in Activity. Read status from PowerShell with `-json`.
+- Identify the fork in the main window, About dialog and executable metadata.
+- Disable upstream update checks for the program and language pack.
+
+## Upstream history
+
 v3.5.2 (1 April 2025)
 
 \- added modified file cache clean

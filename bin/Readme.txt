@@ -1,18 +1,15 @@
-Mem Reduct
+Mem Reduct / anntr1k3 | Windows x64
+https://github.com/anntr1k3/memreduct
 
-Description:
-Lightweight real-time memory management application to monitor
-and clean system memory on your computer.
+Extract the archive before launching memreduct.exe. Keep memreduct.lng
+beside it. For portable settings create an empty memreduct.ini in that
+folder before the first launch. Otherwise settings are shared with
+%APPDATA%\Henry++\Mem Reduct.
 
-The program used undocumented internal system features (Native API) to clear system cache (system working set, working set, standby page lists, modified page lists) with variable result ~10-50%. Application it is compatible with Windows 7 SP1 and higher operating systems.
+F1: About. F2: Settings. Cleanup requires administrator rights.
+Use memreduct.exe -status -json for a read-only memory snapshot.
+See README.en.md or README.md for configuration and build instructions.
 
-System requirements:
-- Windows 7, 8, 8.1, 10, 11 64-bit/ARM64
-- An SSE2-capable CPU
-
-To activate portable mode, create "memreduct.ini" in application folder, or move it from "%APPDATA%\Henry++\Mem Reduct".
-
-Website: https://github.com/henrypp
-Support: sforce5@mail.ru
-
-(c) 2011-2027 Henry++
+This independent fork does not fetch upstream updates.
+Original Mem Reduct (c) 2011-2027 Henry++ | GNU GPL v3, see License.txt
+https://github.com/henrypp/memreduct

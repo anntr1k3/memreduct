@@ -1,120 +1,38 @@
-<h1 align="center">Mem Reduct</h1>
+![Mem Reduct — Windows memory monitoring and cleanup by anntr1k3](images/fork.svg)
 
-<p align="center">
-	<a href="https://github.com/henrypp/memreduct/releases"><img src="https://img.shields.io/github/v/release/henrypp/memreduct?style=flat-square&include_prereleases&label=version" /></a>
-	<a href="https://github.com/henrypp/memreduct/releases"><img src="https://img.shields.io/github/downloads/henrypp/memreduct/total.svg?style=flat-square" /></a>
-	<a href="https://github.com/henrypp/memreduct/issues"><img src="https://img.shields.io/github/issues-raw/henrypp/memreduct.svg?style=flat-square&label=issues" /></a>
-	<a href="https://github.com/henrypp/memreduct/graphs/contributors"><img src="https://img.shields.io/github/contributors/henrypp/memreduct?style=flat-square" /></a>
-	<a href="https://github.com/henrypp/memreduct/blob/master/LICENSE"><img src="https://img.shields.io/github/license/henrypp/memreduct?style=flat-square" /></a>
-</p>
+**Русский** · [English](README.en.md) · [Сборки Windows](https://github.com/anntr1k3/memreduct/actions/workflows/build.yml) · [Что изменилось](CHANGELOG.md) · [GPL v3](https://github.com/anntr1k3/memreduct/blob/master/LICENSE)
 
--------
+# Mem Reduct / anntr1k3
 
-<p align="center">
-	<img src="/images/memreduct.png?cachefix" />
-</p>
+Следите за загрузкой оперативной памяти прямо в трее Windows. Задайте отдельные правила очистки для кнопки, горячей клавиши и автоматики. Во вкладке **«Активность»** можно проверить, что вызвало очистку и насколько изменилось использование памяти.
 
-### Fork: anntr1k3/memreduct
+Это независимый форк [Mem Reduct от Henry++](https://github.com/henrypp/memreduct). Текущая версия — **3.5.3-anntr1k3.rc1**, кандидат в релиз. Обновление приложения и переводов из оригинального репозитория отключено.
 
-This fork disables upstream update checks for both the program and language pack.
-Download builds from [this repository](https://github.com/anntr1k3/memreduct/releases).
-The upstream signature information below applies only to original Henry++ builds.
+## Быстрый старт
 
-**Build and test:** place `henrypp/routine` at commit `f768aeaaf69b63819fe0500ed64f456b60ba02f7`
-beside the `memreduct` directory. With Visual Studio C++ Build Tools installed, run
-`.\build_local.ps1` and `.\tests\run.ps1` in PowerShell. Tests read Windows memory
-counters, exercise the scheduler with synthetic inputs, render tray icons off-screen
-and check a hidden settings dialog with a temporary portable INI. They do not purge memory.
+1. В [GitHub Actions](https://github.com/anntr1k3/memreduct/actions/workflows/build.yml) откройте успешную сборку `master` и скачайте артефакт `memreduct-x64`. Для скачивания нужен вход в GitHub. Если сборки пока нет, [соберите из исходников](README.en.md#build-and-test).
+2. Распакуйте оба ZIP-архива. Оставьте `memreduct.lng` рядом с `memreduct.exe`. Для отдельной переносимой конфигурации создайте там пустой `memreduct.ini` до первого запуска. Иначе приложение использует настройки из `%APPDATA%\Henry++\Mem Reduct`.
+3. Запустите `memreduct.exe`. **F2** открывает настройки, **F1** — сведения о сборке. Для очистки нужны права администратора.
 
-**Cleanup profiles:** in Settings → Memory cleaning, select Manual, Automatic or Hotkey
-above the region list. A checkbox change affects just that profile. Each profile initially
-inherits `ReductMask2` and saves edits to `ManualCleanupMask`, `AutomaticCleanupMask`
-or `HotkeyCleanupMask`. An empty selection disables cleanup for that profile.
-CLI commands keep their own default and full masks.
+## Настройка очистки
 
-**Automatic cleanup:** usage thresholds can fire on the first timer tick. Cooldown and
-the independent periodic interval exclude sleep. Committed and standby triggers
-fire once and rearm after a drop of at least five percentage points below the limit.
-The standby percentage uses physical RAM as its denominator. Legacy profiles keep
-the independent standby trigger. After editing Automatic, select the standby list
-to monitor in that profile. Full standby and modified pages also require explicit
-permission. If only priority 0 is enabled, only those pages count towards the threshold.
-A standby-only trigger cleans the measured list. Simultaneous triggers combine
-their regions in one request.
+| Задача | Что настроить |
+|---|---|
+| Разделить ручную и автоматическую очистку | В разделе очистки памяти выберите профиль, затем отметьте области. Пустой профиль отключает соответствующий способ очистки. |
+| Реагировать на нехватку памяти | В «Активности» включите порог доступной ОЗУ. Например, при 1024 МиБ условие сработает, когда останется меньше 1 ГиБ. |
+| Реже повторять малоэффективную очистку | Включите адаптивную паузу. После двух попыток с результатом меньше 16 МиБ пауза начинает удваиваться. При базовых 30 секундах предел — 8 минут. |
+| Оценить результат | В «Активности» видны последние 50 операций текущего сеанса, их причины, длительность и загрузка ОЗУ до и после. |
 
-**Settings → Activity** adds two opt-in controls. Both are off by default.
+Порог доступной памяти и адаптивная пауза изначально выключены. Windows использует свободную память для кеширования. Частая очистка может замедлить приложения, а на разницу между замерами влияют и другие процессы.
 
-- Set the available RAM threshold in MiB (default 1024). A sample strictly below
-  this threshold can trigger the Automatic profile. Thresholds larger than the
-  installed RAM are ignored.
-- Adaptive cooldown counts repeated RAM or available-memory cleanups that fail
-  completely or reduce observed RAM usage by less than 16 MiB. Starting with the
-  second consecutive low-yield attempt, the pause doubles up to 16 times the base
-  or one hour, whichever is shorter. At the default this is 30, 60, 120, 240 and
-  480 seconds. The pause returns to the base when pressure clears, a RAM-triggered
-  cleanup is effective, or a manual or hotkey cleanup runs. Periodic cleanup
-  continues to use its own interval.
-
-The Activity page keeps the last 50 GUI cleanups in memory for the current
-session. It shows local completion time, triggers, physical RAM usage before and
-after, the observed reduction or error, and elapsed milliseconds. Other processes
-also affect the RAM difference. Clear history removes these rows; it does not
-change the separate optional debug log. Standalone CLI processes do not share
-this history.
-
-**Read-only status:** `memreduct.exe -status` writes a text snapshot to stdout.
-`-status -json` (or `-json`) returns integer byte counts and percentages; unavailable
-commit or standby measurements are `null`. Status runs without elevation or GUI
-initialization and cannot be combined with `-clean` or `-silent`. In PowerShell:
+## Проверка памяти в PowerShell
 
 ```powershell
-$memory = .\memreduct.exe -status -json | ConvertFrom-Json
-$memory.available_bytes / 1MB
+.\memreduct.exe -status
+$ram = .\memreduct.exe -json | ConvertFrom-Json
+'Доступно: {0:N1} ГиБ' -f ($ram.available_bytes / 1GB)
 ```
 
-**CLI:** `memreduct.exe -clean` uses the default regions; `-clean:full` selects all
-supported regions. Add `-silent` for unattended use from an elevated process.
-Interactive elevation waits for the child process. Silent mode never requests UAC.
+Эти команды только читают показатели. Права администратора не нужны. [Все параметры CLI и коды возврата](README.en.md#command-line).
 
-| Exit code | Meaning |
-|---|---|
-| 0 | All attempted regions succeeded, including zero bytes released |
-| 1 | Some regions failed |
-| 2 | No region succeeded |
-| 5 | Elevation required or cancelled |
-| 87 | Invalid cleanup arguments |
-
-### Description:
-Lightweight real-time memory management application to monitor
-and clean system memory on your computer.
-
-The program used undocumented internal system features (Native API) to clear system cache (system working set, working set, standby page lists, modified page lists) with variable result ~10-50%. Application it is compatible with <s>Windows XP SP3</s> Windows 7 SP1 and higher operating systems.
-
-You can download either the installer or portable version. For correct working you are require administrator rights.
-
-```
-To activate portable mode, create "memreduct.ini" in application folder, or move it from "%APPDATA%\Henry++\Mem Reduct".
-```
-
-### System requirements:
-- Windows 7, 8, 8.1, 10, 11 (64-bit/ARM64)
-- An SSE2-capable CPU
-- <s>KB2533623</s> [KB3063858](https://www.microsoft.com/en-us/download/details.aspx?id=47442) update for Windows 7 was required
-
-### Donate:
-- [Bitcoin](https://www.blockchain.com/btc/address/1LrRTXPsvHcQWCNZotA9RcwjsGcRghG96c) (BTC)
-- [Ethereum](https://www.blockchain.com/explorer/addresses/eth/0xe2C84A62eb2a4EF154b19bec0c1c106734B95960) (ETH)
-- [Yandex Money](https://yoomoney.ru/to/4100115776040583) (RUB)
-- [Paypal](https://paypal.me/henrypp) (USD)
-
-### GPG Signature:
-Binaries have GPG signature `memreduct.exe.sig` in application folder.
-
-- Public key: [pubkey.asc](https://raw.githubusercontent.com/henrypp/builder/master/pubkey.asc) ([pgpkeys.eu](https://pgpkeys.eu/pks/lookup?op=index&fingerprint=on&search=0x5635B5FD))
-- Key ID: 0x5635B5FD
-- Fingerprint: D985 2361 1524 AB29 BE73 30AC 2881 20A7 5635 B5FD
----
-- Website: [github.com/henrypp](https://github.com/henrypp)
-- Support: sforce5@mail.ru
----
-(c) 2011-2027 Henry++
+Оригинальная разработка © 2011–2027 Henry++. Форк поддерживает [anntr1k3](https://github.com/anntr1k3). Подписи оригинальных сборок на этот форк не распространяются.

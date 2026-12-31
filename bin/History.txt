@@ -1,3 +1,11 @@
+3.5.3-anntr1k3.rc1 (fork release candidate)
+- Background cleanup, independent profiles and sleep-aware timers
+- Optional low RAM threshold and adaptive cooldown
+- Session history, read-only status and JSON output
+- Updated main window, tray indicator and fork links
+
+Upstream history
+
 v3.5.2 (1 April 2025)
 - added modified file cache clean
 - fixed pagefile displays wrong information (issue #262)
