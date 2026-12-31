@@ -24,7 +24,7 @@ static ULONG _app_readregions (CLEANUP_SOURCE_ENUM source, PBOOLEAN inherited)
 	*inherited = saved == MAXULONG;
 	if (*inherited)
 		saved = _r_config_getulong (L"ReductMask2", REDUCT_MASK_DEFAULT, NULL);
-	return saved & REDUCT_MASK_ALL;
+	return saved & (source == SOURCE_AUTO ? REDUCT_MASK_AUTO : REDUCT_MASK_ALL);
 }
 
 ULONG _app_regionmask (CLEANUP_SOURCE_ENUM source)
@@ -42,7 +42,7 @@ VOID _app_saveregions (CLEANUP_SOURCE_ENUM source, ULONG mask)
 {
 	LPCWSTR key = _app_regionkey (source);
 	if (key)
-		_r_config_setulong (key, mask & REDUCT_MASK_ALL, NULL);
+		_r_config_setulong (key, mask & (source == SOURCE_AUTO ? REDUCT_MASK_AUTO : REDUCT_MASK_ALL), NULL);
 }
 
 CLEANUP_SOURCE_ENUM _app_regionsource (HWND hwnd)
@@ -67,11 +67,17 @@ VOID _app_describeregions (ULONG mask, LPWSTR text, ULONG count)
 
 VOID _app_refreshregions (HWND hwnd)
 {
-	ULONG mask = _app_regionmask (_app_regionsource (hwnd));
+	CLEANUP_SOURCE_ENUM source = _app_regionsource (hwnd);
+	ULONG mask = _app_regionmask (source);
 	// ListView sends synchronous LVN_ITEMCHANGED while applying the saved mask.
 	_r_wnd_setcontext (hwnd, IDC_REGIONS, INVALID_HANDLE_VALUE);
 	for (INT i = 0; i < (INT)RTL_NUMBER_OF (regions); ++i)
+	{
+		if (regions[i].flag == REDUCT_MODIFIEDFILECACHE)
+			_r_listview_setitem (hwnd, IDC_REGIONS, i, 0, _r_locale_getstring (
+				source == SOURCE_AUTO ? IDS_VOLUME_MANUAL : regions[i].label), I_DEFAULT, I_DEFAULT, I_DEFAULT);
 		_r_listview_setitemcheck (hwnd, IDC_REGIONS, i, (mask & regions[i].flag) != 0);
+	}
 	_r_wnd_removecontext (hwnd, IDC_REGIONS);
 }
 
@@ -104,7 +110,8 @@ VOID _app_regionchanged (HWND hwnd, const NMLISTVIEW *change)
 	BOOLEAN checked = image == INDEXTOSTATEIMAGEMASK (2);
 	CLEANUP_SOURCE_ENUM source = _app_regionsource (hwnd);
 	ULONG mask = _app_regionmask (source);
-	if ((flag == REDUCT_REGISTRYCACHE && _r_sys_isosversionlower (WINDOWS_8_1)) ||
+	if ((source == SOURCE_AUTO && flag == REDUCT_MODIFIEDFILECACHE) ||
+		(flag == REDUCT_REGISTRYCACHE && _r_sys_isosversionlower (WINDOWS_8_1)) ||
 		(flag == REDUCT_COMBINEMEMORYLISTS && _r_sys_isosversionlower (WINDOWS_10)) ||
 		(checked && (flag & REDUCT_MASK_FREEZES) &&
 			!_r_show_confirmmessage (hwnd, _r_locale_getstring (IDS_QUESTION_WARNING), NULL, L"IsShowWarningConfirmation", FALSE)))
@@ -126,4 +133,5 @@ VOID _app_localizeregions (HWND hwnd)
 		_r_str_printf (buffer, RTL_NUMBER_OF (buffer), L"%s%s", _r_locale_getstring (regions[i].label), regions[i].suffix);
 		_r_listview_setitem (hwnd, IDC_REGIONS, i, 0, buffer, I_DEFAULT, I_DEFAULT, I_DEFAULT);
 	}
+	_app_refreshregions (hwnd);
 }

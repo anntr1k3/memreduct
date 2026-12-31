@@ -7,6 +7,7 @@
 #define TRIGGER_STANDBY   0x08
 #define TRIGGER_INTERVAL  0x10
 #define AVAILABLE_MAX_MIB 1048576
+#define RETRY_HOLD_COUNT 6UL
 
 ULONG _app_availablelimit (void);
 ULONG _app_effectivecooldown (void);
@@ -18,6 +19,8 @@ ULONG _app_getstandbylimitvalue (void);
 VOID _app_resetautoreductinterval (void);
 VOID _app_recordcleanup (CLEANUP_RESULT result, ULONG triggers);
 BOOLEAN _app_needsstandby (void);
+BOOLEAN _app_ramheld (void);
+ULONG _app_standbytrigger (void);
 ULONG _app_autotriggers (ULONG64 total_bytes);
 ULONG _app_intervalleft (void);
 ULONG _app_schedule (const APP_MEMORY_SNAPSHOT *snapshot, PULONG triggers);

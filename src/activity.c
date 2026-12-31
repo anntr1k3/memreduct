@@ -22,10 +22,13 @@ const SESSION_STATS *_app_session (void)
 
 static VOID _app_showpause (void)
 {
-	ULONG seconds = _app_effectivecooldown ();
+	ULONG seconds = _app_ramheld () ? MAXULONG : _app_effectivecooldown ();
 	if (seconds != displayed_pause)
 	{
-		_r_ctrl_setstringformat (page, IDC_PAUSE_NOW, _r_locale_getstring (IDS_PAUSE_NOW), seconds);
+		if (seconds == MAXULONG)
+			_r_ctrl_setstring (page, IDC_PAUSE_NOW, _r_locale_getstring (IDS_HOLD_INFO));
+		else
+			_r_ctrl_setstringformat (page, IDC_PAUSE_NOW, _r_locale_getstring (IDS_PAUSE_NOW), seconds);
 		displayed_pause = seconds;
 	}
 }
@@ -127,6 +130,7 @@ static VOID _app_activitylabels (void)
 	RECT rect;
 	_r_ctrl_setstring (page, IDC_LOW_ENABLE, _r_locale_getstring (IDS_LOW_ENABLE));
 	_r_ctrl_setstring (page, IDC_ADAPTIVE, _r_locale_getstring (IDS_ADAPTIVE));
+	_r_ctrl_setstring (page, IDC_INTERVAL_RAM, _r_locale_getstring (IDS_INTERVAL_RAM));
 	_r_ctrl_setstring (page, IDC_HISTORY_CLEAR, _r_locale_getstring (IDS_HISTORY_CLEAR));
 	displayed_pause = 0;
 	_app_showpause ();
@@ -153,11 +157,13 @@ BOOLEAN _app_activitymessage (HWND hwnd, UINT msg, WPARAM wparam)
 		page = hwnd;
 		_r_button_setcheck (page, IDC_LOW_ENABLE, enabled);
 		_r_button_setcheck (page, IDC_ADAPTIVE, _r_config_getboolean (L"AdaptiveCooldown", FALSE, NULL));
+		_r_button_setcheck (page, IDC_INTERVAL_RAM, _r_config_getboolean (L"IntervalRequiresRam", FALSE, NULL));
 		SendDlgItemMessageW (page, IDC_LOW_VALUE, EM_SETLIMITTEXT, 7, 0);
 		SetDlgItemInt (page, IDC_LOW_VALUE, _app_availablelimit (), FALSE);
 		_r_ctrl_enable (page, IDC_LOW_ENABLE, admin);
 		_r_ctrl_enable (page, IDC_LOW_VALUE, admin && enabled);
 		_r_ctrl_enable (page, IDC_ADAPTIVE, admin);
+		_r_ctrl_enable (page, IDC_INTERVAL_RAM, admin);
 		_r_listview_setstyle (page, IDC_HISTORY, LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_LABELTIP, TRUE);
 		return TRUE;
 	}
@@ -197,6 +203,10 @@ BOOLEAN _app_activitymessage (HWND hwnd, UINT msg, WPARAM wparam)
 			BOOLEAN checked = _r_button_ischecked (page, id);
 			_r_config_setboolean (L"AvailableLimitEnable", checked, NULL);
 			_r_ctrl_enable (page, IDC_LOW_VALUE, checked);
+		}
+		else if (id == IDC_INTERVAL_RAM && HIWORD (wparam) == BN_CLICKED)
+		{
+			_r_config_setboolean (L"IntervalRequiresRam", _r_button_ischecked (page, id), NULL);
 		}
 		else if (id == IDC_ADAPTIVE && HIWORD (wparam) == BN_CLICKED)
 		{

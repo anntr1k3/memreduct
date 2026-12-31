@@ -16,9 +16,11 @@ For isolated portable settings, create an empty `memreduct.ini` beside the execu
 
 ## View menu
 
-Choose which of seven groups to display. The window adjusts its height and remembers your selection. Hide **Standby memory** and **Last cleanup** to restore the classic three groups.
+Choose which of eight groups to display. The window adjusts its height and remembers your selection. Hide **Standby memory** and **Last cleanup** to restore the classic three groups.
 
-- **Standby memory** shows total standby bytes, the priority 0 subset and standby as a percentage of physical RAM. Windows can reuse this memory.
+- **System working set** shows current size, peak size and the ratio to that peak. Reaching 100% here does not indicate memory pressure.
+- **Committed memory** shows usage, charge and the Windows commit limit. JSON includes `committed_bytes` and `commit_limit_bytes`. Pagefile usage is separate.
+- **Standby memory** shows total standby bytes and the priority 0 subset, each as a percentage of physical RAM. The value after `/` is the threshold next to the monitored counter. Windows can reuse this memory.
 - **Last cleanup** shows the result, elapsed time and triggers. A dash means no data is available.
 - **Automatic cleanup** shows status, RAM usage threshold, cooldown and the periodic countdown. The countdown excludes sleep and resets after each attempt.
 - **Session statistics** counts attempts. Total and average reductions include only measured attempts with at least one successful region. The same memory can be released repeatedly. Clearing history hides the last cleanup but retains session totals until exit.
@@ -31,10 +33,13 @@ Usage thresholds can fire on the first timer tick. Cooldown and the periodic int
 
 ## Activity
 
-Two optional controls are off by default:
+Automatic cleanup always excludes volume flushing (Modified file cache), including inherited profiles. Manual, hotkey and CLI cleanup keep their own masks.
+
+Three optional controls are off by default:
 
 - **Available RAM:** trigger the Automatic profile strictly below the configured threshold (default 1024 MiB). Values above installed RAM are ignored.
-- **Adaptive cooldown:** RAM usage or low-memory cleanups count toward a streak if they fail completely or reduce observed usage by less than 16 MiB. From the second consecutive attempt, the pause doubles up to 16 times the base or one hour, whichever is shorter. The default sequence is 30, 60, 120, 240 and 480 seconds. Recovery, an effective RAM-triggered cleanup or a manual or hotkey cleanup resets the pause. Periodic cleanup retains its own interval.
+- **Combined interval and RAM threshold:** enable both triggers in Memory cleaning, then combine them in Activity. Each scheduled check requires RAM usage at or above the threshold and an expired cooldown. A missed check waits a full interval. Other triggers remain independent.
+- **Adaptive cooldown:** RAM usage or low-memory cleanups count toward a streak if they fail completely or reduce observed usage by less than 16 MiB. The default sequence is 30, 60, 120, 240 and 480 seconds. After six consecutive low-yield attempts, pause these two triggers for up to one awake hour. Recovery, a further five percentage point increase in RAM usage during the hold, effective RAM cleanup, manual or hotkey cleanup reset the streak. An independent timer, commit and standby remain available.
 
 Activity keeps the last 50 GUI cleanups in memory for the session: local completion time, triggers, RAM usage before and after, reduction or error, and elapsed milliseconds. Clearing history leaves the optional debug log intact. CLI processes have separate lifetimes. Other applications can affect the measurements, and clearing caches too often can slow them down.
 

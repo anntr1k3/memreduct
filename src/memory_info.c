@@ -9,7 +9,7 @@ static VOID _app_usage (PR_MEMORY_OBJECT object, ULONG64 total, ULONG64 used)
 	object->percent = (ULONG)object->percent_f;
 }
 
-static BOOLEAN _app_queryphysical (PR_MEMORY_OBJECT physical, PULONG committed, PULONG page_size)
+static BOOLEAN _app_queryphysical (PR_MEMORY_OBJECT physical, APP_MEMORY_SNAPSHOT *snapshot, PULONG page_size)
 {
 	SYSTEM_BASIC_INFORMATION basic = {0};
 	SYSTEM_PERFORMANCE_INFORMATION perf = {0};
@@ -21,7 +21,12 @@ static BOOLEAN _app_queryphysical (PR_MEMORY_OBJECT physical, PULONG committed, 
 		return FALSE;
 
 	*page_size = basic.PageSize;
-	*committed = perf.CommitLimit ? (ULONG)(perf.CommittedPages * 100ULL / perf.CommitLimit) : MAXULONG;
+	if (snapshot)
+	{
+		snapshot->committed_bytes = (ULONG64)perf.CommittedPages * basic.PageSize;
+		snapshot->commit_limit_bytes = (ULONG64)perf.CommitLimit * basic.PageSize;
+		snapshot->committed = perf.CommitLimit ? (ULONG)(perf.CommittedPages * 100ULL / perf.CommitLimit) : MAXULONG;
+	}
 	_app_usage (physical, (ULONG64)basic.NumberOfPhysicalPages * basic.PageSize,
 		(ULONG64)(basic.NumberOfPhysicalPages - perf.AvailablePages) * basic.PageSize);
 	return TRUE;
@@ -29,8 +34,8 @@ static BOOLEAN _app_queryphysical (PR_MEMORY_OBJECT physical, PULONG committed, 
 
 BOOLEAN _app_physical (PR_MEMORY_OBJECT physical)
 {
-	ULONG committed, page_size;
-	return _app_queryphysical (physical, &committed, &page_size);
+	ULONG page_size;
+	return _app_queryphysical (physical, NULL, &page_size);
 }
 
 // Sum page counts first. Commit charge is not page file usage.
@@ -52,7 +57,7 @@ BOOLEAN _app_snapshot (APP_MEMORY_SNAPSHOT *snapshot, BOOLEAN query_standby)
 
 	RtlZeroMemory (snapshot, sizeof (*snapshot));
 	snapshot->standby_low = snapshot->standby_all = MAXULONG;
-	if (!_app_queryphysical (&snapshot->memory.physical_memory, &snapshot->committed, &page_size))
+	if (!_app_queryphysical (&snapshot->memory.physical_memory, snapshot, &page_size))
 		return FALSE;
 
 	if (query_standby && NT_SUCCESS (NtQuerySystemInformation (SystemMemoryListInformation, &list, sizeof (list), NULL)))
@@ -67,10 +72,14 @@ BOOLEAN _app_snapshot (APP_MEMORY_SNAPSHOT *snapshot, BOOLEAN query_standby)
 		snapshot->priority0_bytes = (ULONG64)list.PageCountByPriority[0] * page_size;
 	}
 
-	if (NT_SUCCESS (NtQuerySystemInformation (SystemFileCacheInformation, &cache, sizeof (cache), NULL)))
+	if (NT_SUCCESS (NtQuerySystemInformation (SystemFileCacheInformation, &cache, sizeof (cache), NULL)) &&
+		cache.CurrentSize <= cache.PeakSize)
 		_app_usage (&snapshot->memory.system_cache, cache.PeakSize, cache.CurrentSize);
 
 	if (EnumPageFilesW (_app_pagefile, &pages))
+	{
+		snapshot->pagefile_valid = TRUE;
 		_app_usage (&snapshot->memory.page_file, pages.total_bytes * page_size, pages.used_bytes * page_size);
+	}
 	return TRUE;
 }

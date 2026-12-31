@@ -11,7 +11,14 @@ static AUTO_STATE auto_state;
 static AUTO_STATE previous_state;
 static AUTO_CLOCK interval_clock;
 static AUTO_CLOCK cooldown_clock;
+static AUTO_CLOCK hold_clock;
 static ULONG ineffective;
+static ULONG last_ram_percent;
+
+BOOLEAN _app_ramheld (void)
+{
+	return ineffective >= RETRY_HOLD_COUNT && _r_config_getboolean (L"AdaptiveCooldown", FALSE, NULL);
+}
 
 ULONG _app_availablelimit (void)
 {
@@ -64,7 +71,13 @@ VOID _app_recordcleanup (CLEANUP_RESULT result, ULONG triggers)
 {
 	if (_r_config_getboolean (L"AdaptiveCooldown", FALSE, NULL) &&
 		(triggers & (TRIGGER_RAM | TRIGGER_AVAILABLE)))
+	{
 		ineffective = _app_nextstreak (ineffective, result);
+		if (result.measured)
+			last_ram_percent = result.after_percent;
+		if (ineffective == RETRY_HOLD_COUNT)
+			hold_clock.initialized = QueryUnbiasedInterruptTime (&hold_clock.start) != FALSE;
+	}
 	else if (!triggers)
 		ineffective = 0;
 	if (result.attempted & ~result.failed)
@@ -78,6 +91,15 @@ VOID _app_recordcleanup (CLEANUP_RESULT result, ULONG triggers)
 BOOLEAN _app_needsstandby (void)
 {
 	return _r_config_getboolean (L"AutoreductStandbyEnable", FALSE, NULL);
+}
+
+ULONG _app_standbytrigger (void)
+{
+	if (!_app_needsstandby ())
+		return 0;
+	BOOLEAN inherited;
+	ULONG mask = _app_autoregions (&inherited);
+	return _app_standbyregion (mask, inherited, _r_config_getboolean (L"IsAllowStandbyListCleanup", FALSE, NULL));
 }
 
 ULONG _app_intervalleft (void)
@@ -97,6 +119,8 @@ static AUTO_INPUT _app_autosettings (ULONG64 total_bytes)
 	input.allow_freezes = _r_config_getboolean (L"IsAllowStandbyListCleanup", FALSE, NULL);
 	input.interval_due = _r_config_getboolean (L"AutoreductIntervalEnable", FALSE, NULL);
 	input.physical_high = _r_config_getboolean (L"AutoreductEnable", FALSE, NULL);
+	input.combine_interval = input.interval_due && input.physical_high &&
+		_r_config_getboolean (L"IntervalRequiresRam", FALSE, NULL);
 	// A portable profile can move to a machine with less physical RAM.
 	input.available_low = _r_config_getboolean (L"AvailableLimitEnable", FALSE, NULL) &&
 		!_app_availablelow (total_bytes, _app_availablelimit ());
@@ -126,13 +150,18 @@ ULONG _app_schedule (const APP_MEMORY_SNAPSHOT *snapshot, PULONG triggers)
 
 	AUTO_INPUT input = _app_autosettings (snapshot->memory.physical_memory.total_bytes);
 	input.interval_due = input.interval_due &&
-		_app_elapsed (&interval_clock, now, _app_getintervalvalue () * 60, FALSE);
+		_app_intervaldue (&interval_clock, now, _app_getintervalvalue () * 60, input.combine_interval);
 	input.physical_high = input.physical_high &&
 		snapshot->memory.physical_memory.percent >= _app_getlimitvalue ();
 	input.available_low = input.available_low &&
 		_app_availablelow (snapshot->memory.physical_memory.free_bytes, _app_availablelimit ());
 	if (!input.physical_high && !input.available_low)
 		ineffective = 0;
+	// After six low-yield attempts, retry only on worsening pressure or
+	// after an hour of awake time. Independent timer/commit/standby still work.
+	if (_app_ramheld () && _app_holdexpired (&hold_clock, now, last_ram_percent, snapshot->memory.physical_memory.percent))
+		ineffective = 0;
+	input.ram_paused = _app_ramheld ();
 	input.cooldown_due = _app_elapsed (&cooldown_clock, now, _app_effectivecooldown (), TRUE);
 
 	input.commit = snapshot->committed;
@@ -141,6 +170,8 @@ ULONG _app_schedule (const APP_MEMORY_SNAPSHOT *snapshot, PULONG triggers)
 	previous_state = auto_state;
 	ULONG mask = _app_evaluateauto (&auto_state, &input);
 	*triggers = auto_state.triggers;
+	if (*triggers & (TRIGGER_RAM | TRIGGER_AVAILABLE))
+		last_ram_percent = snapshot->memory.physical_memory.percent;
 	return mask;
 }
 

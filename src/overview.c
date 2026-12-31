@@ -2,18 +2,20 @@
 #include "activity.h"
 #include "scheduler.h"
 
-enum { RAM, PAGEFILE_USAGE, CACHE, STANDBY, LAST, AUTOMATIC, SESSION, GROUP_COUNT };
+// Append new groups so that persisted OverviewGroups bits keep their meaning.
+enum { RAM, PAGEFILE_USAGE, CACHE, STANDBY, LAST, AUTOMATIC, SESSION, COMMIT_USAGE, GROUP_COUNT };
 static const UINT titles[GROUP_COUNT] = {
-	IDS_GROUP_1, IDS_GROUP_2, IDS_GROUP_3, IDS_VIEW_STANDBY, IDS_VIEW_LAST, IDS_VIEW_AUTO, IDS_VIEW_SESSION
+	IDS_GROUP_1, IDS_GROUP_2, IDS_GROUP_3, IDS_VIEW_STANDBY, IDS_VIEW_LAST, IDS_VIEW_AUTO, IDS_VIEW_SESSION, IDS_VIEW_COMMIT
 };
 static const UINT labels[GROUP_COUNT][4] = {
 	{IDS_ITEM_1, IDS_ITEM_2, IDS_ITEM_3},
 	{IDS_ITEM_1, IDS_ITEM_2, IDS_ITEM_3},
-	{IDS_ITEM_1, IDS_ITEM_2, IDS_ITEM_3},
+	{IDS_CACHE_NOW, IDS_CACHE_PEAK, IDS_CACHE_RATIO},
 	{IDS_VIEW_TOTAL, IDS_VIEW_LOW, IDS_VIEW_SHARE},
 	{IDS_VIEW_RELEASED, IDS_VIEW_WHEN, IDS_HISTORY_REASON},
 	{IDS_VIEW_STATE, IDS_VIEW_LIMIT, IDS_VIEW_PAUSE, IDS_VIEW_NEXT},
-	{IDS_VIEW_COUNT, IDS_VIEW_SUM, IDS_VIEW_AVG}
+	{IDS_VIEW_COUNT, IDS_VIEW_SUM, IDS_VIEW_AVG},
+	{IDS_ITEM_1, IDS_TRIGGER_COMMIT, IDS_COMMIT_LIMIT}
 };
 
 static ULONG visible;
@@ -72,7 +74,7 @@ VOID _app_overviewbuild (HWND hwnd, UINT command)
 	const ULONG defaults = (1UL << AUTOMATIC) - 1;
 	ULONG mask = _r_config_getulong (L"OverviewGroups", defaults, NULL) & ((1UL << GROUP_COUNT) - 1);
 	visible = mask ? mask : defaults;
-	if (command >= IDM_VIEW_RAM && command <= IDM_VIEW_SESSION)
+	if (command >= IDM_VIEW_RAM && command <= IDM_VIEW_COMMIT)
 	{
 		ULONG next = visible ^ (1UL << (command - IDM_VIEW_RAM));
 		if (!next)
@@ -132,7 +134,9 @@ static VOID _app_autovalues (WCHAR values[][160], ULONG64 ram)
 		_r_str_printf (values[1], 160, L"%lu%%", _app_getlimitvalue ());
 	if (!admin || !triggers)
 		return;
-	if (triggers & ~TRIGGER_INTERVAL)
+	if (_app_ramheld ())
+		_r_str_copy (values[2], 160, _r_locale_getstring (IDS_RAM_HELD));
+	else if (triggers & ~TRIGGER_INTERVAL)
 		_r_str_printf (values[2], 160, _r_locale_getstring (IDS_VIEW_SEC), _app_effectivecooldown ());
 	if (triggers & TRIGGER_INTERVAL)
 	{
@@ -145,7 +149,7 @@ static VOID _app_autovalues (WCHAR values[][160], ULONG64 ram)
 VOID _app_overviewupdate (HWND hwnd, const APP_MEMORY_SNAPSHOT *snapshot)
 {
 	const SESSION_STATS *stats = _app_session ();
-	const R_MEMORY_OBJECT *objects[] = {&snapshot->memory.physical_memory, &snapshot->memory.page_file, &snapshot->memory.system_cache};
+	const R_MEMORY_OBJECT *objects[] = {&snapshot->memory.physical_memory, &snapshot->memory.page_file};
 	INT row = 0;
 	for (INT i = 0; i < GROUP_COUNT; ++i)
 	{
@@ -153,19 +157,48 @@ VOID _app_overviewupdate (HWND hwnd, const APP_MEMORY_SNAPSHOT *snapshot)
 			continue;
 		WCHAR values[4][160] = {L"-", L"-", L"-", L"-"};
 		ULONG percent = MAXULONG;
-		if (i <= CACHE)
+		if (i == RAM || (i == PAGEFILE_USAGE && snapshot->pagefile_valid))
 		{
 			const R_MEMORY_OBJECT *object = objects[i];
-			percent = object->percent;
-			_r_str_printf (values[0], 160, L"%" TEXT (PR_DOUBLE) L"%%", object->percent_f);
+			if (object->total_bytes)
+			{
+				percent = object->percent;
+				_r_str_printf (values[0], 160, L"%" TEXT (PR_DOUBLE) L"%%", object->percent_f);
+			}
+			else
+				_r_str_copy (values[0], 160, _r_locale_getstring (IDS_NO_PAGEFILE));
 			_r_format_bytesize64 (values[1], 160, object->free_bytes);
 			_r_format_bytesize64 (values[2], 160, object->total_bytes);
+		}
+		else if (i == CACHE && snapshot->memory.system_cache.total_bytes)
+		{
+			const R_MEMORY_OBJECT *cache = &snapshot->memory.system_cache;
+			_r_format_bytesize64 (values[0], 160, cache->used_bytes);
+			_r_format_bytesize64 (values[1], 160, cache->total_bytes);
+			_r_str_printf (values[2], 160, L"%" TEXT (PR_DOUBLE) L"%%", cache->percent_f);
+		}
+		else if (i == COMMIT_USAGE && snapshot->commit_limit_bytes && snapshot->committed != MAXULONG)
+		{
+			percent = snapshot->committed;
+			_r_str_printf (values[0], 160, L"%lu%%", percent);
+			_r_format_bytesize64 (values[1], 160, snapshot->committed_bytes);
+			_r_format_bytesize64 (values[2], 160, snapshot->commit_limit_bytes);
 		}
 		else if (i == STANDBY && snapshot->standby_all != MAXULONG)
 		{
 			_r_format_bytesize64 (values[0], 160, snapshot->standby_bytes);
 			_r_format_bytesize64 (values[1], 160, snapshot->priority0_bytes);
+			ULONG target = _app_standbytrigger ();
+			if (snapshot->standby_low != MAXULONG)
+			{
+				if (target == REDUCT_STANDBYPRIORITY0LIST)
+					_r_str_appendformat (values[1], 160, L" (%lu%% / %lu%%)", snapshot->standby_low, _app_getstandbylimitvalue ());
+				else
+					_r_str_appendformat (values[1], 160, L" (%lu%%)", snapshot->standby_low);
+			}
 			_r_str_printf (values[2], 160, L"%lu%%", snapshot->standby_all);
+			if (target == REDUCT_STANDBYLIST)
+				_r_str_appendformat (values[2], 160, L" / %lu%%", _app_getstandbylimitvalue ());
 		}
 		else if (i == LAST)
 			_app_lastvalues (values, stats);

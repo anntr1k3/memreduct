@@ -24,6 +24,17 @@ foreach ($argsToTest in @('-status', '-status -json', '-json')) {
         if ($sample.total_bytes -le 0 -or $sample.used_bytes + $sample.available_bytes -ne $sample.total_bytes) {
             throw 'Invalid physical memory totals'
         }
+        if ('committed_bytes' -notin $sample.PSObject.Properties.Name -or 'commit_limit_bytes' -notin $sample.PSObject.Properties.Name) {
+            throw 'Missing commit counters'
+        }
+        if ($null -ne $sample.committed_percent) {
+            if ($sample.commit_limit_bytes -le 0 -or $null -eq $sample.committed_bytes -or
+                [math]::Floor(100.0 * $sample.committed_bytes / $sample.commit_limit_bytes) -ne $sample.committed_percent) {
+                throw 'Inconsistent commit counters'
+            }
+        } elseif ($null -ne $sample.committed_bytes -or $null -ne $sample.commit_limit_bytes) {
+            throw 'Expected null commit counters'
+        }
         foreach ($name in 'ram_percent','committed_percent','standby_percent','standby_priority0_percent') {
             if ($name -notin $sample.PSObject.Properties.Name) { throw "Missing $name" }
             if ($null -ne $sample.$name -and ($sample.$name -lt 0 -or $sample.$name -gt 100)) {

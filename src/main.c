@@ -172,7 +172,7 @@ static DWORD _app_memoryclean_ex (
 	if (mask == 0 && src != SOURCE_AUTO)
 		mask = _app_regionmask (src);
 
-	mask &= REDUCT_MASK_ALL;
+	mask &= src == SOURCE_AUTO ? REDUCT_MASK_AUTO : REDUCT_MASK_ALL;
 	if (!mask)
 	{
 		if (hwnd && !is_silent && src != SOURCE_AUTO)
@@ -265,17 +265,26 @@ VOID _app_updateinfo (
 			previous_percent = mem_info.physical_memory.percent;
 	}
 
+	WCHAR page[32] = L"-", cache[32] = L"-", commit[32] = L"-";
+	if (snapshot.pagefile_valid && mem_info.page_file.total_bytes)
+		_r_str_printf (page, RTL_NUMBER_OF (page), L"%" TEXT (PR_DOUBLE) L"%%", mem_info.page_file.percent_f);
+	if (mem_info.system_cache.total_bytes)
+		_r_format_bytesize64 (cache, RTL_NUMBER_OF (cache), mem_info.system_cache.used_bytes);
+	if (snapshot.committed != MAXULONG)
+		_r_str_printf (commit, RTL_NUMBER_OF (commit), L"%lu%%", snapshot.committed);
 	_r_tray_setinfoformat (
 		hwnd,
 		&GUID_TrayIcon,
 		hicon,
-		L"%s: %" TEXT (PR_DOUBLE) L"%%\r\n%s: %" TEXT (PR_DOUBLE) L"%%\r\n%s: %" TEXT (PR_DOUBLE) L"%%",
+		L"%s: %" TEXT (PR_DOUBLE) L"%%\r\n%s: %s\r\n%s: %s\r\n%s: %s",
 		_r_locale_getstring (IDS_GROUP_1),
 		mem_info.physical_memory.percent_f,
 		_r_locale_getstring (IDS_GROUP_2),
-		mem_info.page_file.percent_f,
+		page,
 		_r_locale_getstring (IDS_GROUP_3),
-		mem_info.system_cache.percent_f
+		cache,
+		_r_locale_getstring (IDS_TRIGGER_COMMIT),
+		commit
 	);
 
 	if (show)
@@ -568,7 +577,12 @@ INT_PTR CALLBACK SettingsProc (
 
 							if (lpnmlv->nmcd.hdr.idFrom == IDC_REGIONS)
 							{
-								if (_r_sys_isosversionlower (WINDOWS_8_1) && (lpnmlv->nmcd.lItemlParam & REDUCT_REGISTRYCACHE) == REDUCT_REGISTRYCACHE)
+								if (lpnmlv->nmcd.lItemlParam == REDUCT_MODIFIEDFILECACHE && _app_regionsource (hwnd) == SOURCE_AUTO)
+								{
+									lpnmlv->clrText = _r_theme_isenabled () ? WND_GRAYTEXT_CLR : GetSysColor (COLOR_GRAYTEXT);
+									value = CDRF_NEWFONT;
+								}
+								else if (_r_sys_isosversionlower (WINDOWS_8_1) && (lpnmlv->nmcd.lItemlParam & REDUCT_REGISTRYCACHE) == REDUCT_REGISTRYCACHE)
 								{
 									clr = _r_theme_isenabled () ? WND_GRAYTEXT_CLR : GetSysColor (COLOR_GRAYTEXT);
 
@@ -1345,7 +1359,7 @@ INT_PTR CALLBACK DlgProc (
 		{
 			INT ctrl_id = LOWORD (wparam);
 
-			if (ctrl_id >= IDM_VIEW_RAM && ctrl_id <= IDM_VIEW_SESSION)
+			if (ctrl_id >= IDM_VIEW_RAM && ctrl_id <= IDM_VIEW_COMMIT)
 			{
 				_app_overviewbuild (hwnd, ctrl_id);
 				_app_updateinfo (hwnd, FALSE);
