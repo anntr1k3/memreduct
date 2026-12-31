@@ -79,11 +79,16 @@ typedef struct _CLEANUP_RESULT
 	ULONG attempted;
 	ULONG failed;
 	ULONG64 released;
+	ULONG64 duration_ms;
+	ULONG before_percent, after_percent;
+	BOOLEAN measured;
+	SYSTEMTIME completed;
 } CLEANUP_RESULT;
 
 typedef struct _APP_CLEANUP_CONTEXT
 {
 	CLEANUP_SOURCE_ENUM src;
+	ULONG triggers;
 	ULONG mask;
 	CLEANUP_RESULT result;
 	WCHAR buffer_region[0x100];

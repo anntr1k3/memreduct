@@ -11,6 +11,19 @@ static AUTO_STATE auto_state;
 static AUTO_STATE previous_state;
 static AUTO_CLOCK interval_clock;
 static AUTO_CLOCK cooldown_clock;
+static ULONG ineffective;
+
+ULONG _app_availablelimit (void)
+{
+	return _r_calc_clamp (_r_config_getulong (L"AvailableLimitMiB", 1024, NULL), 1, AVAILABLE_MAX_MIB);
+}
+
+ULONG _app_effectivecooldown (void)
+{
+	if (!_r_config_getboolean (L"AdaptiveCooldown", FALSE, NULL))
+		ineffective = 0;
+	return _app_backoff (_app_getcooldownvalue (), ineffective);
+}
 
 ULONG _app_getlimitvalue ()
 {
@@ -47,8 +60,13 @@ static VOID _app_resetautoreductcooldown ()
 	cooldown_clock.initialized = QueryUnbiasedInterruptTime (&cooldown_clock.start) != FALSE;
 }
 
-VOID _app_recordcleanup (CLEANUP_RESULT result)
+VOID _app_recordcleanup (CLEANUP_RESULT result, ULONG triggers)
 {
+	if (_r_config_getboolean (L"AdaptiveCooldown", FALSE, NULL) &&
+		(triggers & (TRIGGER_RAM | TRIGGER_AVAILABLE)))
+		ineffective = _app_nextstreak (ineffective, result);
+	else if (!triggers)
+		ineffective = 0;
 	if (result.attempted & ~result.failed)
 		_r_config_setlong64 (L"StatisticLastReduct", _r_unixtime_now (), NULL);
 
@@ -62,11 +80,12 @@ BOOLEAN _app_needsstandby (void)
 	return _r_config_getboolean (L"AutoreductStandbyEnable", FALSE, NULL);
 }
 
-ULONG _app_schedule (const APP_MEMORY_SNAPSHOT *snapshot)
+ULONG _app_schedule (const APP_MEMORY_SNAPSHOT *snapshot, PULONG triggers)
 {
 	AUTO_INPUT input = {0};
 	ULONG64 now;
 
+	*triggers = 0;
 	if (!QueryUnbiasedInterruptTime (&now))
 		return 0;
 
@@ -74,9 +93,18 @@ ULONG _app_schedule (const APP_MEMORY_SNAPSHOT *snapshot)
 	input.allow_freezes = _r_config_getboolean (L"IsAllowStandbyListCleanup", FALSE, NULL);
 	input.interval_due = _r_config_getboolean (L"AutoreductIntervalEnable", FALSE, NULL) &&
 		_app_elapsed (&interval_clock, now, _app_getintervalvalue () * 60, FALSE);
-	input.cooldown_due = _app_elapsed (&cooldown_clock, now, _app_getcooldownvalue (), TRUE);
 	input.physical_high = _r_config_getboolean (L"AutoreductEnable", FALSE, NULL) &&
 		snapshot->memory.physical_memory.percent >= _app_getlimitvalue ();
+	if (_r_config_getboolean (L"AvailableLimitEnable", FALSE, NULL))
+	{
+		ULONG limit = _app_availablelimit ();
+		// A portable profile can move to a machine with less physical RAM.
+		input.available_low = !_app_availablelow (snapshot->memory.physical_memory.total_bytes, limit) &&
+			_app_availablelow (snapshot->memory.physical_memory.free_bytes, limit);
+	}
+	if (!input.physical_high && !input.available_low)
+		ineffective = 0;
+	input.cooldown_due = _app_elapsed (&cooldown_clock, now, _app_effectivecooldown (), TRUE);
 
 	if (_r_config_getboolean (L"AutoreductCommittedEnable", FALSE, NULL))
 		input.commit_limit = _app_getcommittedlimitvalue ();
@@ -87,7 +115,9 @@ ULONG _app_schedule (const APP_MEMORY_SNAPSHOT *snapshot)
 	input.standby_all = snapshot->standby_all;
 	input.standby_low = snapshot->standby_low;
 	previous_state = auto_state;
-	return _app_evaluateauto (&auto_state, &input);
+	ULONG mask = _app_evaluateauto (&auto_state, &input);
+	*triggers = auto_state.triggers;
+	return mask;
 }
 
 VOID _app_schedulefailed (void)

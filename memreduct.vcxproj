@@ -365,6 +365,8 @@
     <ClCompile Include="..\routine\src\rapp.c" />
     <ClCompile Include="..\routine\src\routine.c" />
     <ClCompile Include="src\main.c" />
+    <ClCompile Include="src\activity.c" />
+    <ClCompile Include="src\status.c" />
     <ClCompile Include="src\cleanup.c" />
     <ClCompile Include="src\memory_info.c" />
     <ClCompile Include="src\regions.c" />
@@ -380,6 +382,8 @@
     <ClInclude Include="..\routine\src\rtypes.h" />
     <ClInclude Include="src\app.h" />
     <ClInclude Include="src\main.h" />
+    <ClInclude Include="src\activity.h" />
+    <ClInclude Include="src\status.h" />
     <ClInclude Include="src\cleanup.h" />
     <ClInclude Include="src\memory_info.h" />
     <ClInclude Include="src\regions.h" />

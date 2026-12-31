@@ -62,7 +62,9 @@ jobs:
 
       - name: Test cleanup policy, memory samples, settings and CLI
         shell: pwsh
-        run: ./memreduct/tests/run.ps1
+        run: |
+          ./memreduct/tests/run.ps1
+          ./memreduct/tests/status.ps1 -Executable ./memreduct/bin/64/memreduct.exe
 
       - name: Package release archive
         shell: pwsh
@@ -73,6 +75,7 @@ jobs:
           Copy-Item memreduct\bin\History.txt dist\pkg\
           Copy-Item memreduct\bin\License.txt dist\pkg\
           Copy-Item memreduct\bin\Readme.txt dist\pkg\
+          Copy-Item memreduct\README.md dist\pkg\
 
           Compress-Archive -Path dist\pkg\* -DestinationPath dist\memreduct-x64.zip -Force
           $hash = (Get-FileHash -Path dist\memreduct-x64.zip -Algorithm SHA256).Hash.ToLower()

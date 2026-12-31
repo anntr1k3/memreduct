@@ -42,6 +42,36 @@ permission. If only priority 0 is enabled, only those pages count towards the th
 A standby-only trigger cleans the measured list. Simultaneous triggers combine
 their regions in one request.
 
+**Settings → Activity** adds two opt-in controls. Both are off by default.
+
+- Set the available RAM threshold in MiB (default 1024). A sample strictly below
+  this threshold can trigger the Automatic profile. Thresholds larger than the
+  installed RAM are ignored.
+- Adaptive cooldown counts repeated RAM or available-memory cleanups that fail
+  completely or reduce observed RAM usage by less than 16 MiB. Starting with the
+  second consecutive low-yield attempt, the pause doubles up to 16 times the base
+  or one hour, whichever is shorter. At the default this is 30, 60, 120, 240 and
+  480 seconds. The pause returns to the base when pressure clears, a RAM-triggered
+  cleanup is effective, or a manual or hotkey cleanup runs. Periodic cleanup
+  continues to use its own interval.
+
+The Activity page keeps the last 50 GUI cleanups in memory for the current
+session. It shows local completion time, triggers, physical RAM usage before and
+after, the observed reduction or error, and elapsed milliseconds. Other processes
+also affect the RAM difference. Clear history removes these rows; it does not
+change the separate optional debug log. Standalone CLI processes do not share
+this history.
+
+**Read-only status:** `memreduct.exe -status` writes a text snapshot to stdout.
+`-status -json` (or `-json`) returns integer byte counts and percentages; unavailable
+commit or standby measurements are `null`. Status runs without elevation or GUI
+initialization and cannot be combined with `-clean` or `-silent`. In PowerShell:
+
+```powershell
+$memory = .\memreduct.exe -status -json | ConvertFrom-Json
+$memory.available_bytes / 1MB
+```
+
 **CLI:** `memreduct.exe -clean` uses the default regions; `-clean:full` selects all
 supported regions. Add `-silent` for unattended use from an elevated process.
 Interactive elevation waits for the child process. Silent mode never requests UAC.

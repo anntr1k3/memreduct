@@ -13,6 +13,8 @@
 #include "regions.h"
 #include "cleanup_args.h"
 #include "cleanup_worker.h"
+#include "status.h"
+#include "activity.h"
 
 static ULONG previous_percent = MAXULONG;
 
@@ -79,6 +81,7 @@ static VOID _app_finishcleanup (
 			_r_locale_getstring (result.attempted == result.failed ? IDS_CLEAN_FAILED : IDS_CLEAN_PARTIAL), result.failed);
 	else
 		_r_str_printf (buffer_status, RTL_NUMBER_OF (buffer_status), _r_locale_getstring (IDS_STATUS_CLEANED), buffer_cleaned_result);
+	_r_str_appendformat (buffer_status, RTL_NUMBER_OF (buffer_status), L" (%llu %s)", result.duration_ms, _r_locale_getstring (IDS_HISTORY_MS));
 	_r_str_printf (buffer_result, RTL_NUMBER_OF (buffer_result), L"%s\r\n\r\n%s:\r\n%s", buffer_status, _r_locale_getstring (IDS_TITLE_3), buffer_region);
 
 	if (!is_silent && _r_config_getboolean (L"BalloonCleanResults", TRUE, NULL))
@@ -107,7 +110,8 @@ static DWORD _app_memoryclean_ex (
 	_In_opt_ HWND hwnd,
 	_In_ CLEANUP_SOURCE_ENUM src,
 	_In_opt_ ULONG mask,
-	_In_ BOOLEAN is_silent
+	_In_ BOOLEAN is_silent,
+	_In_ ULONG triggers
 )
 {
 	WCHAR buffer_region[0x100] = {0};
@@ -168,6 +172,7 @@ static DWORD _app_memoryclean_ex (
 	{
 		PAPP_CLEANUP_CONTEXT ctx = &cleanup_context;
 		ctx->src = src;
+		ctx->triggers = triggers;
 		ctx->mask = mask;
 		_r_str_copy (ctx->buffer_region, RTL_NUMBER_OF (ctx->buffer_region), buffer_region);
 
@@ -186,7 +191,7 @@ static DWORD _app_memoryclean_ex (
 
 	SetCursor (prev_cursor);
 
-	_app_recordcleanup (result);
+	_app_recordcleanup (result, 0);
 	_app_finishcleanup (hwnd, src, result, buffer_region, is_silent);
 	cleanup_in_progress = FALSE;
 
@@ -199,7 +204,7 @@ VOID _app_memoryclean (
 	_In_opt_ ULONG mask
 )
 {
-	_app_memoryclean_ex (hwnd, src, mask, FALSE);
+	_app_memoryclean_ex (hwnd, src, mask, FALSE, 0);
 }
 
 VOID _app_updateinfo (
@@ -220,8 +225,9 @@ VOID _app_updateinfo (
 
 	if (schedule)
 	{
-		ULONG mask = _app_schedule (&snapshot);
-		if (mask && _app_memoryclean_ex (hwnd, SOURCE_AUTO, mask, FALSE) != ERROR_SUCCESS)
+		ULONG triggers;
+		ULONG mask = _app_schedule (&snapshot, &triggers);
+		if (mask && _app_memoryclean_ex (hwnd, SOURCE_AUTO, mask, FALSE, triggers) != ERROR_SUCCESS)
 			_app_schedulefailed ();
 	}
 
@@ -317,7 +323,8 @@ VOID CALLBACK _app_timercallback (
 	// The existing one-second timer also reaps workers. Never block the UI.
 	if (_app_reapworker (&cleanup_thread))
 	{
-		_app_recordcleanup (cleanup_context.result);
+		_app_recordcleanup (cleanup_context.result, cleanup_context.triggers);
+		_app_activityadd (&cleanup_context);
 		if (!shutdown_requested)
 			_app_finishcleanup (hwnd, cleanup_context.src, cleanup_context.result, cleanup_context.buffer_region, FALSE);
 		cleanup_in_progress = FALSE;
@@ -370,6 +377,9 @@ INT_PTR CALLBACK SettingsProc (
 	_In_ LPARAM lparam
 )
 {
+	if (_app_activitymessage (hwnd, msg, wparam))
+		return FALSE;
+
 	switch (msg)
 	{
 		case RM_INITIALIZE:
@@ -1086,6 +1096,7 @@ VOID _app_initialize (
 	// settings
 	_r_settings_addpage (IDD_SETTINGS_GENERAL, IDS_SETTINGS_GENERAL);
 	_r_settings_addpage (IDD_SETTINGS_MEMORY, IDS_SETTINGS_MEMORY);
+	_r_settings_addpage (IDD_SETTINGS_ACTIVITY, IDS_ACTIVITY);
 	_r_settings_addpage (IDD_SETTINGS_TRAY, IDS_SETTINGS_TRAY);
 }
 
@@ -1471,7 +1482,7 @@ BOOLEAN NTAPI _app_parseargs (
 
 			_app_initialize (NULL);
 			cmdline_result = _app_memoryclean_ex (NULL, SOURCE_CMDLINE,
-				clean_options.full ? REDUCT_MASK_ALL : REDUCT_MASK_DEFAULT, clean_options.silent);
+				clean_options.full ? REDUCT_MASK_ALL : REDUCT_MASK_DEFAULT, clean_options.silent, 0);
 
 			return TRUE;
 		}
@@ -1480,7 +1491,7 @@ BOOLEAN NTAPI _app_parseargs (
 		{
 			cmdline_handled = TRUE;
 
-			_r_show_message (NULL, MB_OK | MB_ICONINFORMATION, NULL, L"Available options for memreduct.exe:\r\n\r\n-clean - clear default memory regions\r\n-clean:full - clear all memory regions\r\n-silent - no result dialog or UAC prompt; run elevated");
+			_r_show_message (NULL, MB_OK | MB_ICONINFORMATION, NULL, L"Available options for memreduct.exe:\r\n\r\n-status [-json] - print memory counters without cleanup\r\n-clean - clear default memory regions\r\n-clean:full - clear all memory regions\r\n-silent - no result dialog or UAC prompt; run elevated");
 
 			return TRUE;
 		}
@@ -1535,6 +1546,8 @@ INT APIENTRY wWinMain (
 	LocalFree (args);
 	if (cmdline_result != ERROR_SUCCESS)
 		return cmdline_result;
+	if (clean_options.status)
+		return _app_printstatus (clean_options.json);
 	if (clean_options.clean && !_r_sys_iselevated ())
 		return clean_options.silent ? ERROR_ACCESS_DENIED : _app_elevatedcli (cmdline);
 

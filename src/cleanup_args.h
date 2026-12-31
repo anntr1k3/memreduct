@@ -5,6 +5,8 @@ typedef struct _CLEAN_OPTIONS
 	BOOLEAN clean;
 	BOOLEAN full;
 	BOOLEAN silent;
+	BOOLEAN status;
+	BOOLEAN json;
 } CLEAN_OPTIONS;
 
 static DWORD _app_parseclean (INT count, LPWSTR *args, CLEAN_OPTIONS *options)
@@ -20,6 +22,18 @@ static DWORD _app_parseclean (INT count, LPWSTR *args, CLEAN_OPTIONS *options)
 			continue;
 		}
 		key += (key[0] == L'-' && key[1] == L'-') ? 2 : 1;
+		if (!_wcsicmp (key, L"status"))
+		{
+			options->status = TRUE;
+			continue;
+		}
+		if (!_wcsicmp (key, L"json"))
+		{
+			options->json = TRUE;
+			continue;
+		}
+		if (!_wcsnicmp (key, L"status", 6) || !_wcsnicmp (key, L"json", 4))
+			return ERROR_INVALID_PARAMETER;
 		if (!_wcsicmp (key, L"silent"))
 		{
 			options->silent = TRUE;
@@ -53,5 +67,9 @@ static DWORD _app_parseclean (INT count, LPWSTR *args, CLEAN_OPTIONS *options)
 		else
 			return ERROR_INVALID_PARAMETER;
 	}
+	if (options->json)
+		options->status = TRUE;
+	if (options->status && (options->clean || unknown || options->silent))
+		return ERROR_INVALID_PARAMETER;
 	return options->clean && unknown ? ERROR_INVALID_PARAMETER : ERROR_SUCCESS;
 }

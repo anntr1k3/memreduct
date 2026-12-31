@@ -7,6 +7,7 @@
 #include "cleanup_args.h"
 #include "cleanup_policy.h"
 #include "cleanup_worker.h"
+#include "activity.h"
 #include <stdio.h>
 
 #define CHECK(expr) do { if (!(expr)) { fprintf (stderr, "Line %d: %s\n", __LINE__, #expr); return 1; } ++checks; } while (0)
@@ -27,6 +28,8 @@ static DWORD WINAPI test_job (LPVOID param)
 
 static INT_PTR CALLBACK test_regions (HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
 {
+	if (_app_activitymessage (hwnd, msg, wparam))
+		return FALSE;
 	if (msg == WM_NOTIFY && ((NMHDR *)lparam)->code == LVN_ITEMCHANGED)
 		_app_regionchanged (hwnd, (LPNMLISTVIEW)lparam);
 	if (msg == WM_COMMAND && HIWORD (wparam) == BN_CLICKED &&
@@ -49,12 +52,17 @@ int main (int argc, char **argv)
 	LPWSTR unknown[] = {L"app", L"-clean", L"-sillent"};
 	LPWSTR duplicate[] = {L"app", L"-clean", L"/clean"};
 	LPWSTR standard[] = {L"app", L"/clean", L"/silent"};
+	LPWSTR status_args[] = {L"app", L"--status", L"/JSON"};
+	LPWSTR conflict[] = {L"app", L"-clean", L"-json"};
+	LPWSTR bad_status[] = {L"app", L"-status:bad"};
+	LPWSTR json_only[] = {L"app", L"-json"};
 	TEST_JOB job = {0};
 	HANDLE thread = NULL;
 	APP_MEMORY_SNAPSHOT snapshot;
 	R_MEMORY_OBJECT physical;
 	HWND parent, dialog, list;
 	BOOLEAN inherited;
+	ULONG triggers;
 
 	CHECK (_r_app_isportable ());
 	if (argc == 2 && !strcmp (argv[1], "--reload"))
@@ -96,9 +104,19 @@ int main (int argc, char **argv)
 	_r_config_setboolean (L"AutoreductEnable", TRUE, NULL);
 	_r_config_setulong (L"AutoreductValue", 80, NULL);
 	snapshot.memory.physical_memory.percent = 81;
-	CHECK (_app_schedule (&snapshot) == REDUCT_SYSTEMFILECACHE);
+	_r_config_setboolean (L"AvailableLimitEnable", TRUE, NULL);
+	snapshot.memory.physical_memory.total_bytes = 8ULL << 30;
+	snapshot.memory.physical_memory.free_bytes = 512ULL << 20;
+	CHECK (_app_schedule (&snapshot, &triggers) == REDUCT_SYSTEMFILECACHE);
+	CHECK (triggers == (TRIGGER_RAM | TRIGGER_AVAILABLE));
+	_r_config_setulong (L"AvailableLimitMiB", 16384, NULL);
+	CHECK (_app_schedule (&snapshot, &triggers) == REDUCT_SYSTEMFILECACHE && triggers == TRIGGER_RAM);
+	_r_config_setulong (L"AvailableLimitMiB", 1024, NULL);
+	_r_config_setboolean (L"AvailableLimitEnable", FALSE, NULL);
+	CHECK (_app_schedule (&snapshot, &triggers) == REDUCT_SYSTEMFILECACHE);
+	CHECK (triggers == TRIGGER_RAM);
 	_app_schedulefailed ();
-	CHECK (!_app_schedule (&snapshot));
+	CHECK (!_app_schedule (&snapshot, &triggers) && !triggers);
 
 	parent = CreateWindowW (L"STATIC", L"", WS_POPUP, 0, 0, 500, 500, NULL, NULL, GetModuleHandleW (NULL), NULL);
 	CHECK (parent);
@@ -125,7 +143,69 @@ int main (int argc, char **argv)
 	CHECK (_app_regionmask (SOURCE_AUTO) == REDUCT_WORKINGSET);
 	CHECK (_app_regionmask (SOURCE_HOTKEY) == REDUCT_SYSTEMFILECACHE);
 	CHECK (_r_config_getulong (L"ReductMask2", 0, NULL) == REDUCT_WORKINGSET);
+	DestroyWindow (dialog);
+	dialog = CreateDialogParamW (GetModuleHandleW (NULL), MAKEINTRESOURCE (IDD_SETTINGS_ACTIVITY), parent, test_regions, 0);
+	CHECK (dialog);
+	SendMessageW (dialog, RM_INITIALIZE, IDD_SETTINGS_ACTIVITY, 0);
+	SendMessageW (dialog, RM_LOCALIZE, IDD_SETTINGS_ACTIVITY, 0);
+	list = GetDlgItem (dialog, IDC_HISTORY);
+	CHECK (Header_GetItemCount (ListView_GetHeader (list)) == 5);
+	CHECK (!ListView_GetItemCount (list));
+	CHECK (!_r_button_ischecked (dialog, IDC_ADAPTIVE) && !_r_button_ischecked (dialog, IDC_LOW_ENABLE));
+	CHECK (_app_availablelimit () == 1024);
+	SetDlgItemInt (dialog, IDC_LOW_VALUE, 512, FALSE);
+	SendMessageW (dialog, WM_COMMAND, MAKEWPARAM (IDC_LOW_VALUE, EN_KILLFOCUS), 0);
+	CHECK (_app_availablelimit () == 512);
+	SetDlgItemInt (dialog, IDC_LOW_VALUE, 0, FALSE);
+	SendMessageW (dialog, WM_COMMAND, MAKEWPARAM (IDC_LOW_VALUE, EN_KILLFOCUS), 0);
+	CHECK (GetDlgItemInt (dialog, IDC_LOW_VALUE, NULL, FALSE) == 512);
+	APP_CLEANUP_CONTEXT context = {0};
+	context.src = SOURCE_AUTO;
+	context.triggers = TRIGGER_AVAILABLE | TRIGGER_RAM;
+	context.result.attempted = REDUCT_WORKINGSET;
+	context.result.measured = TRUE;
+	for (ULONG i = 0; i < HISTORY_LIMIT + 3; ++i)
+	{
+		context.result.duration_ms = i;
+		_app_activityadd (&context);
+	}
+	SendMessageW (dialog, RM_LOCALIZE, IDD_SETTINGS_ACTIVITY, 0);
+	CHECK (ListView_GetItemCount (list) == HISTORY_LIMIT);
+	WCHAR cell[64];
+	ListView_GetItemText (list, 0, 4, cell, RTL_NUMBER_OF (cell));
+	CHECK (!wcscmp (cell, L"52"));
+	ListView_GetItemText (list, HISTORY_LIMIT - 1, 4, cell, RTL_NUMBER_OF (cell));
+	CHECK (!wcscmp (cell, L"3"));
+	ListView_GetItemText (list, 0, 1, cell, RTL_NUMBER_OF (cell));
+	CHECK (wcsstr (cell, L" + ") != NULL);
+	SendDlgItemMessageW (dialog, IDC_HISTORY_CLEAR, BM_CLICK, 0, 0);
+	CHECK (!ListView_GetItemCount (list));
 	DestroyWindow (parent);
+
+	CHECK (!_app_availablelow (512ULL << 20, 512));
+	CHECK (_app_availablelow ((512ULL << 20) - 1, 512));
+	CHECK (_app_availablelow (65535ULL << 20, 65536));
+	CHECK (_app_backoff (30, 1) == 30);
+	CHECK (_app_backoff (30, 2) == 60);
+	CHECK (_app_backoff (30, 9) == 480);
+	CHECK (_app_backoff (1800, 4) == 3600);
+	CHECK (_app_nextstreak (5, context.result) == 5);
+	_r_config_setboolean (L"AdaptiveCooldown", TRUE, NULL);
+	_app_recordcleanup (context.result, TRIGGER_RAM);
+	CHECK (_app_effectivecooldown () == 30);
+	_app_recordcleanup (context.result, TRIGGER_AVAILABLE);
+	CHECK (_app_effectivecooldown () == 60);
+	_app_recordcleanup (context.result, TRIGGER_INTERVAL);
+	CHECK (_app_effectivecooldown () == 60);
+	context.result.released = 16ULL << 20;
+	_app_recordcleanup (context.result, TRIGGER_AVAILABLE);
+	CHECK (_app_effectivecooldown () == 30);
+	context.result.failed = REDUCT_WORKINGSET;
+	CHECK (_app_nextstreak (2, context.result) == 3);
+	_app_recordcleanup (context.result, TRIGGER_RAM);
+	_app_recordcleanup (context.result, TRIGGER_RAM);
+	snapshot.memory.physical_memory.percent = 50;
+	CHECK (!_app_schedule (&snapshot, &triggers) && _app_effectivecooldown () == 30);
 
 	_app_iconinit (96);
 	CHECK (_app_iconcreate (100));
@@ -164,6 +244,14 @@ int main (int argc, char **argv)
 	CHECK (_app_elapsed (&clock, 864000000050ULL, 86400, FALSE));
 
 	input.regions = REDUCT_WORKINGSET | REDUCT_MODIFIEDLIST;
+	input.available_low = TRUE;
+	CHECK (!_app_evaluateauto (&state, &input));
+	input.cooldown_due = TRUE;
+	CHECK (_app_evaluateauto (&state, &input) == REDUCT_WORKINGSET && state.triggers == TRIGGER_AVAILABLE);
+	input.physical_high = TRUE;
+	CHECK (_app_evaluateauto (&state, &input) == REDUCT_WORKINGSET && state.triggers == (TRIGGER_RAM | TRIGGER_AVAILABLE));
+	input.available_low = FALSE;
+	input.cooldown_due = FALSE;
 	input.physical_high = TRUE;
 	CHECK (!_app_evaluateauto (&state, &input));
 	input.cooldown_due = TRUE;
@@ -241,6 +329,14 @@ int main (int argc, char **argv)
 	CHECK (_app_parseclean (3, duplicate, &options) == ERROR_INVALID_PARAMETER);
 	options = (CLEAN_OPTIONS){0};
 	CHECK (!_app_parseclean (3, standard, &options) && !options.full && options.silent);
+	options = (CLEAN_OPTIONS){0};
+	CHECK (!_app_parseclean (3, status_args, &options) && options.status && options.json && !options.clean);
+	options = (CLEAN_OPTIONS){0};
+	CHECK (!_app_parseclean (2, json_only, &options) && options.status && options.json);
+	options = (CLEAN_OPTIONS){0};
+	CHECK (_app_parseclean (3, conflict, &options) == ERROR_INVALID_PARAMETER);
+	options = (CLEAN_OPTIONS){0};
+	CHECK (_app_parseclean (2, bad_status, &options) == ERROR_INVALID_PARAMETER);
 	printf ("%u checks passed\n", checks);
 	return 0;
 }

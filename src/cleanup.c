@@ -112,6 +112,7 @@ CLEANUP_RESULT _app_executecleanup (
 	BOOLEAN measured;
 	NTSTATUS status;
 	CLEANUP_RESULT result = {0};
+	LARGE_INTEGER frequency, start, end;
 
 	result.attempted = mask;
 	if (_r_sys_isosversionlower (WINDOWS_8_1))
@@ -121,6 +122,8 @@ CLEANUP_RESULT _app_executecleanup (
 
 	// difference (before)
 	measured = _app_physical (&before);
+	QueryPerformanceFrequency (&frequency);
+	QueryPerformanceCounter (&start);
 
 	// Working set (vista+)
 	if ((mask & REDUCT_WORKINGSET) == REDUCT_WORKINGSET)
@@ -229,7 +232,16 @@ CLEANUP_RESULT _app_executecleanup (
 	}
 
 	// difference (after)
-	if (measured && _app_physical (&after) && before.used_bytes > after.used_bytes)
-		result.released = before.used_bytes - after.used_bytes;
+	QueryPerformanceCounter (&end);
+	result.duration_ms = (ULONG64)(end.QuadPart - start.QuadPart) * 1000 / frequency.QuadPart;
+	GetLocalTime (&result.completed);
+	if (measured && _app_physical (&after))
+	{
+		result.measured = TRUE;
+		result.before_percent = before.percent;
+		result.after_percent = after.percent;
+		if (before.used_bytes > after.used_bytes)
+			result.released = before.used_bytes - after.used_bytes;
+	}
 	return result;
 }
