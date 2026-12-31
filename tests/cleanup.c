@@ -8,6 +8,7 @@
 #include "cleanup_policy.h"
 #include "cleanup_worker.h"
 #include "activity.h"
+#include "exclusions.h"
 #include "overview.h"
 #include <stdio.h>
 
@@ -74,6 +75,11 @@ int main (int argc, char **argv)
 		CHECK (_r_config_getulong (L"ReductMask2", 0, NULL) == REDUCT_WORKINGSET);
 		CHECK (_r_config_getulong (L"OverviewGroups", 0, NULL) == 64);
 		CHECK (_r_config_getboolean (L"IntervalRequiresRam", FALSE, NULL));
+		CHECK (_r_config_getboolean (L"PauseInFullscreen", FALSE, NULL));
+		PR_STRING saved_excl = _r_config_getstring (L"ExcludedProcesses", NULL);
+		CHECK (saved_excl && _app_matchprocesslist (saved_excl->buffer, L"cs2.exe") && _app_matchprocesslist (saved_excl->buffer, L"blender.exe"));
+		if (saved_excl)
+			_r_obj_dereference (saved_excl);
 		printf ("%u reload checks passed\n", checks);
 		return 0;
 	}
@@ -523,6 +529,35 @@ int main (int argc, char **argv)
 	CHECK (_app_parseclean (3, conflict, &options) == ERROR_INVALID_PARAMETER);
 	options = (CLEAN_OPTIONS){0};
 	CHECK (_app_parseclean (2, bad_status, &options) == ERROR_INVALID_PARAMETER);
+
+	// Stage 6: Game mode & process exclusions tests
+	CHECK (_app_matchprocesslist (L"cs2.exe; blender.exe", L"CS2.EXE"));
+	CHECK (_app_matchprocesslist (L"cs2, blender", L"cs2.exe"));
+	CHECK (_app_matchprocesslist (L"  game.exe \r\n video.exe ", L"video.exe"));
+	CHECK (!_app_matchprocesslist (L"cs2.exe", L"cs.exe"));
+	CHECK (!_app_matchprocesslist (L"cs2.exe", L"cs20.exe"));
+	CHECK (!_app_matchprocesslist (L"", L"cs2.exe"));
+	CHECK (!_app_matchprocesslist (NULL, L"cs2.exe"));
+	{
+		WCHAR norm[256] = {0};
+		_app_normalizeprocesslist (L"  cs2.exe,  BLENDER.EXE ;\r\n cs2.exe ; ", norm, RTL_NUMBER_OF (norm));
+		CHECK (!wcscmp (norm, L"cs2.exe;BLENDER.EXE"));
+		_r_config_setboolean (L"PauseInFullscreen", TRUE, NULL);
+		_r_config_setstring (L"ExcludedProcesses", norm);
+	}
+	{
+		WCHAR pause_buf[128] = {0};
+		APP_MEMORY_SNAPSHOT high = snapshot;
+		high.memory.physical_memory.percent = 99;
+		_r_config_setboolean (L"AutoreductEnable", TRUE, NULL);
+		_r_config_setulong (L"AutoreductValue", 80, NULL);
+		CHECK (!_app_schedule_ex (&high, &triggers, TRUE, L"cs2.exe") && !triggers);
+		CHECK (_app_autopause (pause_buf, RTL_NUMBER_OF (pause_buf)) && !wcscmp (pause_buf, L"cs2.exe"));
+		// Resuming clears pause and resets cooldown so no immediate burst fires.
+		CHECK (!_app_schedule_ex (&high, &triggers, FALSE, NULL) && !triggers);
+		CHECK (!_app_autopause (pause_buf, RTL_NUMBER_OF (pause_buf)) && !pause_buf[0]);
+		_r_config_setboolean (L"AutoreductEnable", FALSE, NULL);
+	}
 	printf ("%u checks passed\n", checks);
 	return 0;
 }

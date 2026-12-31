@@ -372,6 +372,7 @@
     <ClCompile Include="src\memory_info.c" />
     <ClCompile Include="src\regions.c" />
     <ClCompile Include="src\scheduler.c" />
+    <ClCompile Include="src\exclusions.c" />
     <ClCompile Include="src\tray_icon.c" />
   </ItemGroup>
   <ItemGroup>
@@ -390,6 +391,7 @@
     <ClInclude Include="src\memory_info.h" />
     <ClInclude Include="src\regions.h" />
     <ClInclude Include="src\scheduler.h" />
+    <ClInclude Include="src\exclusions.h" />
     <ClInclude Include="src\tray_icon.h" />
     <ClInclude Include="src\resource.h" />
     <ClInclude Include="src\routine_compat.h" />

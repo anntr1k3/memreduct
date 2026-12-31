@@ -15,6 +15,7 @@
 #include "cleanup_worker.h"
 #include "status.h"
 #include "activity.h"
+#include "exclusions.h"
 #include "overview.h"
 
 #define WM_REFRESH_OVERVIEW (WM_APP + 42)
@@ -362,6 +363,9 @@ INT_PTR CALLBACK SettingsProc (
 	_In_ LPARAM lparam
 )
 {
+	if (_app_exclusionsmessage (hwnd, msg, wparam))
+		return FALSE;
+
 	if (_app_activitymessage (hwnd, msg, wparam))
 		return FALSE;
 
@@ -1066,6 +1070,7 @@ VOID _app_initialize (
 	_r_settings_addpage (IDD_SETTINGS_GENERAL, IDS_SETTINGS_GENERAL);
 	_r_settings_addpage (IDD_SETTINGS_MEMORY, IDS_SETTINGS_MEMORY);
 	_r_settings_addpage (IDD_SETTINGS_ACTIVITY, IDS_ACTIVITY);
+	_r_settings_addpage (IDD_SETTINGS_EXCLUSIONS, IDS_EXCLUSIONS);
 	_r_settings_addpage (IDD_SETTINGS_TRAY, IDS_SETTINGS_TRAY);
 }
 

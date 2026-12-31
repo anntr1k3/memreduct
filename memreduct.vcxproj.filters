@@ -25,6 +25,7 @@
     <ClCompile Include="src\memory_info.c"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="src\regions.c"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="src\scheduler.c"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="src\exclusions.c"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="src\tray_icon.c"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="..\routine\src\routine.c">
       <Filter>Source Files</Filter>
@@ -44,6 +45,7 @@
     <ClInclude Include="src\memory_info.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="src\regions.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="src\scheduler.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="src\exclusions.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="src\tray_icon.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="src\app.h">
       <Filter>Header Files</Filter>

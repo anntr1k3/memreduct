@@ -13,7 +13,7 @@ try {
         "call `"$vcvars`""
         "rc /nologo /i src /i ..\routine\src /fo $build\app.res src\resource.rc"
         "cl $flags /c /W3 ..\routine\src\rapp.c ..\routine\src\routine.c"
-        "cl $flags /W4 /WX tests\cleanup.c src\activity.c src\overview.c src\memory_info.c src\regions.c src\scheduler.c src\tray_icon.c $build\rapp.obj $build\routine.obj $build\app.res /Fe$build\cleanup-test.exe /link /manifest:no user32.lib advapi32.lib shell32.lib gdi32.lib ole32.lib oleaut32.lib comdlg32.lib uuid.lib"
+        "cl $flags /W4 /WX tests\cleanup.c src\activity.c src\exclusions.c src\overview.c src\memory_info.c src\regions.c src\scheduler.c src\tray_icon.c $build\rapp.obj $build\routine.obj $build\app.res /Fe$build\cleanup-test.exe /link /manifest:no user32.lib advapi32.lib shell32.lib gdi32.lib ole32.lib oleaut32.lib comdlg32.lib uuid.lib"
     )
     cmd.exe /d /c ($commands -join ' && ')
     if ($LASTEXITCODE) { throw 'Test compilation failed' }

@@ -129,7 +129,20 @@ static VOID _app_autovalues (WCHAR values[][160], ULONG64 ram)
 {
 	ULONG triggers = _app_autotriggers (ram);
 	BOOLEAN admin = _r_sys_iselevated ();
-	_r_str_copy (values[0], 160, _r_locale_getstring (!triggers ? IDS_VIEW_OFF : admin ? IDS_VIEW_ON : IDS_VIEW_ADMIN));
+	WCHAR reason[128] = {0};
+
+	if (admin && triggers && _app_autopause (reason, RTL_NUMBER_OF (reason)))
+	{
+		if (reason[0])
+			_r_str_printf (values[0], 160, L"%s (%s)", _r_locale_getstring (IDS_VIEW_PAUSED), reason);
+		else
+			_r_str_copy (values[0], 160, _r_locale_getstring (IDS_VIEW_PAUSED));
+	}
+	else
+	{
+		_r_str_copy (values[0], 160, _r_locale_getstring (!triggers ? IDS_VIEW_OFF : admin ? IDS_VIEW_ON : IDS_VIEW_ADMIN));
+	}
+
 	if (triggers & TRIGGER_RAM)
 		_r_str_printf (values[1], 160, L"%lu%%", _app_getlimitvalue ());
 	if (!admin || !triggers)

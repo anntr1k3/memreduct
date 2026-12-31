@@ -5,6 +5,7 @@
 
 #include "scheduler.h"
 #include "cleanup_policy.h"
+#include "exclusions.h"
 #include "regions.h"
 
 static AUTO_STATE auto_state;
@@ -14,10 +15,20 @@ static AUTO_CLOCK cooldown_clock;
 static AUTO_CLOCK hold_clock;
 static ULONG ineffective;
 static ULONG last_ram_percent;
+static BOOLEAN exclusion_paused;
+static WCHAR pause_reason[128];
 
 BOOLEAN _app_ramheld (void)
 {
 	return ineffective >= RETRY_HOLD_COUNT && _r_config_getboolean (L"AdaptiveCooldown", FALSE, NULL);
+}
+
+BOOLEAN _app_autopause (_Out_writes_opt_ (length) LPWSTR reason, _In_ ULONG length)
+{
+	if (reason && length)
+		_r_str_copy (reason, length, exclusion_paused ? pause_reason : L"");
+
+	return exclusion_paused;
 }
 
 ULONG _app_availablelimit (void)
@@ -140,11 +151,27 @@ ULONG _app_autotriggers (ULONG64 total_bytes)
 	return state.triggers;
 }
 
-ULONG _app_schedule (const APP_MEMORY_SNAPSHOT *snapshot, PULONG triggers)
+ULONG _app_schedule_ex (const APP_MEMORY_SNAPSHOT *snapshot, PULONG triggers, BOOLEAN paused, _In_opt_ LPCWSTR reason)
 {
 	ULONG64 now;
 
 	*triggers = 0;
+
+	if (paused)
+	{
+		exclusion_paused = TRUE;
+		_r_str_copy (pause_reason, RTL_NUMBER_OF (pause_reason), reason ? reason : L"");
+		return 0;
+	}
+
+	if (exclusion_paused)
+	{
+		// Reset interval & cooldown on resume so missed ticks never burst immediately.
+		exclusion_paused = FALSE;
+		pause_reason[0] = UNICODE_NULL;
+		_app_resetautoreductinterval ();
+		_app_resetautoreductcooldown ();
+	}
 	if (!QueryUnbiasedInterruptTime (&now))
 		return 0;
 
@@ -173,6 +200,14 @@ ULONG _app_schedule (const APP_MEMORY_SNAPSHOT *snapshot, PULONG triggers)
 	if (*triggers & (TRIGGER_RAM | TRIGGER_AVAILABLE))
 		last_ram_percent = snapshot->memory.physical_memory.percent;
 	return mask;
+}
+
+ULONG _app_schedule (const APP_MEMORY_SNAPSHOT *snapshot, PULONG triggers)
+{
+	WCHAR reason[128] = {0};
+	BOOLEAN paused = _app_exclusionactive (reason, RTL_NUMBER_OF (reason), NULL);
+
+	return _app_schedule_ex (snapshot, triggers, paused, reason);
 }
 
 VOID _app_schedulefailed (void)
