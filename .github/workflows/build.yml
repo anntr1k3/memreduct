@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   build-x64:
-    runs-on: windows-latest
+    runs-on: windows-2025
 
     steps:
       - name: Checkout memreduct
@@ -54,7 +54,13 @@ jobs:
           msbuild memreduct\memreduct.sln /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=$toolset /m /verbosity:minimal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Test cleanup policy and CLI
+      - name: Cross-compile Release ARM64
+        shell: pwsh
+        run: |
+          msbuild memreduct\memreduct.sln /p:Configuration=Release /p:Platform=ARM64 /p:PlatformToolset=v143 /m /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Test cleanup policy, memory samples, settings and CLI
         shell: pwsh
         run: ./memreduct/tests/run.ps1
 

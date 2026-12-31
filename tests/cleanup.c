@@ -1,4 +1,9 @@
 #include "main.h"
+#include "cleanup.h"
+#include "regions.h"
+#include "memory_info.h"
+#include "scheduler.h"
+#include "tray_icon.h"
 #include "cleanup_args.h"
 #include "cleanup_policy.h"
 #include "cleanup_worker.h"
@@ -20,7 +25,17 @@ static DWORD WINAPI test_job (LPVOID param)
 	return 0;
 }
 
-int main (void)
+static INT_PTR CALLBACK test_regions (HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+	if (msg == WM_NOTIFY && ((NMHDR *)lparam)->code == LVN_ITEMCHANGED)
+		_app_regionchanged (hwnd, (LPNMLISTVIEW)lparam);
+	if (msg == WM_COMMAND && HIWORD (wparam) == BN_CLICKED &&
+		LOWORD (wparam) >= IDC_REGIONS_MANUAL && LOWORD (wparam) <= IDC_REGIONS_HOTKEY)
+		_app_refreshregions (hwnd);
+	return FALSE;
+}
+
+int main (int argc, char **argv)
 {
 	unsigned checks = 0;
 	AUTO_STATE state = {0};
@@ -36,6 +51,96 @@ int main (void)
 	LPWSTR standard[] = {L"app", L"/clean", L"/silent"};
 	TEST_JOB job = {0};
 	HANDLE thread = NULL;
+	APP_MEMORY_SNAPSHOT snapshot;
+	R_MEMORY_OBJECT physical;
+	HWND parent, dialog, list;
+	BOOLEAN inherited;
+
+	CHECK (_r_app_isportable ());
+	if (argc == 2 && !strcmp (argv[1], "--reload"))
+	{
+		CHECK (_app_regionmask (SOURCE_MANUAL) == 0);
+		CHECK (_app_autoregions (&inherited) == REDUCT_WORKINGSET && !inherited);
+		CHECK (_app_regionmask (SOURCE_HOTKEY) == REDUCT_SYSTEMFILECACHE);
+		CHECK (_r_config_getulong (L"ReductMask2", 0, NULL) == REDUCT_WORKINGSET);
+		printf ("%u reload checks passed\n", checks);
+		return 0;
+	}
+
+	CHECK (_app_physical (&physical) && physical.total_bytes > 0);
+	CHECK (_app_snapshot (&snapshot, FALSE));
+	CHECK (snapshot.standby_low == MAXULONG && snapshot.standby_all == MAXULONG);
+	CHECK (_app_snapshot (&snapshot, TRUE));
+	CHECK (snapshot.memory.physical_memory.total_bytes == physical.total_bytes);
+	CHECK (snapshot.memory.physical_memory.free_bytes + snapshot.memory.physical_memory.used_bytes == physical.total_bytes);
+	CHECK (snapshot.memory.physical_memory.percent <= 100);
+	CHECK (snapshot.memory.page_file.percent <= 100);
+	CHECK (snapshot.memory.system_cache.percent <= 100);
+	CHECK (snapshot.standby_low <= snapshot.standby_all);
+
+	// The executable and its portable INI live in a fresh temporary directory.
+	_r_app_initialize_controls ();
+	_r_app_initialize_components ();
+	_r_config_setulong (L"ReductMask2", REDUCT_WORKINGSET, NULL);
+	CHECK (_app_regionmask (SOURCE_MANUAL) == REDUCT_WORKINGSET);
+	CHECK (_app_regionmask (SOURCE_AUTO) == REDUCT_WORKINGSET);
+	CHECK (_app_autoregions (&inherited) == REDUCT_WORKINGSET && inherited);
+	CHECK (_app_regionmask (SOURCE_HOTKEY) == REDUCT_WORKINGSET);
+	_app_saveregions (SOURCE_AUTO, REDUCT_SYSTEMFILECACHE);
+	_app_saveregions (SOURCE_HOTKEY, 0);
+	CHECK (_app_regionmask (SOURCE_AUTO) == REDUCT_SYSTEMFILECACHE);
+	CHECK (_app_autoregions (&inherited) == REDUCT_SYSTEMFILECACHE && !inherited);
+	CHECK (_app_regionmask (SOURCE_HOTKEY) == 0);
+	CHECK (_app_regionmask (SOURCE_MANUAL) == REDUCT_WORKINGSET);
+	CHECK (_app_regionmask (SOURCE_CMDLINE) == REDUCT_MASK_DEFAULT);
+	_r_config_setboolean (L"AutoreductEnable", TRUE, NULL);
+	_r_config_setulong (L"AutoreductValue", 80, NULL);
+	snapshot.memory.physical_memory.percent = 81;
+	CHECK (_app_schedule (&snapshot) == REDUCT_SYSTEMFILECACHE);
+	_app_schedulefailed ();
+	CHECK (!_app_schedule (&snapshot));
+
+	parent = CreateWindowW (L"STATIC", L"", WS_POPUP, 0, 0, 500, 500, NULL, NULL, GetModuleHandleW (NULL), NULL);
+	CHECK (parent);
+	dialog = CreateDialogParamW (GetModuleHandleW (NULL), MAKEINTRESOURCE (IDD_SETTINGS_MEMORY), parent, test_regions, 0);
+	CHECK (dialog);
+	_app_initregions (dialog);
+	_app_localizeregions (dialog);
+	list = GetDlgItem (dialog, IDC_REGIONS);
+	CHECK (ListView_GetItemCount (list) == 8);
+	CHECK (_app_regionsource (dialog) == SOURCE_MANUAL && ListView_GetCheckState (list, 0));
+	SendDlgItemMessageW (dialog, IDC_REGIONS_AUTO, BM_CLICK, 0, 0);
+	CHECK (_app_regionsource (dialog) == SOURCE_AUTO && !ListView_GetCheckState (list, 0) && ListView_GetCheckState (list, 1));
+	ListView_SetCheckState (list, 0, TRUE);
+	CHECK (_app_regionmask (SOURCE_AUTO) == (REDUCT_WORKINGSET | REDUCT_SYSTEMFILECACHE));
+	ListView_SetCheckState (list, 1, FALSE);
+	CHECK (_app_regionmask (SOURCE_AUTO) == REDUCT_WORKINGSET);
+	SendDlgItemMessageW (dialog, IDC_REGIONS_HOTKEY, BM_CLICK, 0, 0);
+	CHECK (_app_regionsource (dialog) == SOURCE_HOTKEY && !ListView_GetCheckState (list, 0));
+	ListView_SetCheckState (list, 1, TRUE);
+	CHECK (_app_regionmask (SOURCE_HOTKEY) == REDUCT_SYSTEMFILECACHE);
+	SendDlgItemMessageW (dialog, IDC_REGIONS_MANUAL, BM_CLICK, 0, 0);
+	ListView_SetCheckState (list, 0, FALSE);
+	CHECK (_app_regionmask (SOURCE_MANUAL) == 0);
+	CHECK (_app_regionmask (SOURCE_AUTO) == REDUCT_WORKINGSET);
+	CHECK (_app_regionmask (SOURCE_HOTKEY) == REDUCT_SYSTEMFILECACHE);
+	CHECK (_r_config_getulong (L"ReductMask2", 0, NULL) == REDUCT_WORKINGSET);
+	DestroyWindow (parent);
+
+	_app_iconinit (96);
+	CHECK (_app_iconcreate (100));
+	DWORD gdi = GetGuiResources (GetCurrentProcess (), GR_GDIOBJECTS);
+	DWORD user = GetGuiResources (GetCurrentProcess (), GR_USEROBJECTS);
+	for (ULONG i = 0; i < 1000; ++i)
+	{
+		if (!(i % 100))
+			_app_iconinit (96 + (i / 100 % 4) * 24);
+		if (!_app_iconcreate (i % 101))
+			return 1;
+	}
+	CHECK (GetGuiResources (GetCurrentProcess (), GR_GDIOBJECTS) <= gdi);
+	CHECK (GetGuiResources (GetCurrentProcess (), GR_USEROBJECTS) <= user);
+	_app_icondestroy ();
 
 	job.gate = CreateEventW (NULL, TRUE, FALSE, NULL);
 	CHECK (job.gate);
@@ -81,19 +186,41 @@ int main (void)
 	CHECK (!_app_evaluateauto (&state, &input));
 	input.cooldown_due = TRUE;
 	CHECK (_app_evaluateauto (&state, &input) == REDUCT_WORKINGSET);
-	input.standby = input.standby_limit = 50;
+	input.inherited_regions = TRUE;
+	input.standby_low = input.standby_all = input.standby_limit = 50;
 	CHECK (_app_evaluateauto (&state, &input) == REDUCT_STANDBYPRIORITY0LIST);
 	CHECK (!_app_evaluateauto (&state, &input));
-	input.full_standby = TRUE;
+	input.allow_freezes = TRUE;
 	input.interval_due = TRUE;
 	CHECK (_app_evaluateauto (&state, &input) == (input.regions | REDUCT_STANDBYLIST));
-	input.full_standby = FALSE;
-	input.standby = 0;
+	input.allow_freezes = FALSE;
+	input.standby_low = 0;
 	input.regions = REDUCT_MASK_FREEZES;
 	CHECK (!_app_evaluateauto (&state, &input));
 	input.regions = REDUCT_WORKINGSET;
 	input.cooldown_due = FALSE;
 	CHECK (_app_evaluateauto (&state, &input) == REDUCT_WORKINGSET);
+
+	input = (AUTO_INPUT){0};
+	state = (AUTO_STATE){0};
+	input.cooldown_due = TRUE;
+	input.allow_freezes = TRUE;
+	input.standby_limit = 50;
+	input.standby_low = 20;
+	input.standby_all = 80;
+	CHECK (!_app_evaluateauto (&state, &input));
+	input.regions = REDUCT_STANDBYPRIORITY0LIST;
+	CHECK (!_app_evaluateauto (&state, &input));
+	input.standby_low = 55;
+	CHECK (_app_evaluateauto (&state, &input) == REDUCT_STANDBYPRIORITY0LIST);
+	input.regions = REDUCT_STANDBYLIST;
+	CHECK (_app_evaluateauto (&state, &input) == REDUCT_STANDBYLIST);
+	input.allow_freezes = FALSE;
+	CHECK (!_app_evaluateauto (&state, &input));
+	input.regions = REDUCT_MODIFIEDLIST;
+	input.interval_due = TRUE;
+	input.allow_freezes = TRUE;
+	CHECK (_app_evaluateauto (&state, &input) == REDUCT_MODIFIEDLIST);
 
 	CHECK (_app_resultcode (result) == 2);
 	result.attempted = REDUCT_WORKINGSET | REDUCT_SYSTEMFILECACHE;

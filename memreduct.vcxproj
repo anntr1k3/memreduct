@@ -365,6 +365,11 @@
     <ClCompile Include="..\routine\src\rapp.c" />
     <ClCompile Include="..\routine\src\routine.c" />
     <ClCompile Include="src\main.c" />
+    <ClCompile Include="src\cleanup.c" />
+    <ClCompile Include="src\memory_info.c" />
+    <ClCompile Include="src\regions.c" />
+    <ClCompile Include="src\scheduler.c" />
+    <ClCompile Include="src\tray_icon.c" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="..\routine\src\ntapi.h" />
@@ -375,6 +380,11 @@
     <ClInclude Include="..\routine\src\rtypes.h" />
     <ClInclude Include="src\app.h" />
     <ClInclude Include="src\main.h" />
+    <ClInclude Include="src\cleanup.h" />
+    <ClInclude Include="src\memory_info.h" />
+    <ClInclude Include="src\regions.h" />
+    <ClInclude Include="src\scheduler.h" />
+    <ClInclude Include="src\tray_icon.h" />
     <ClInclude Include="src\resource.h" />
     <ClInclude Include="src\routine_compat.h" />
     <ClInclude Include="src\cleanup_args.h" />

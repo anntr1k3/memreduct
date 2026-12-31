@@ -1,0 +1,13 @@
+#pragma once
+#include "main.h"
+
+typedef struct _APP_MEMORY_SNAPSHOT
+{
+	R_MEMORY_INFO memory;
+	ULONG committed;
+	ULONG standby_low;
+	ULONG standby_all;
+} APP_MEMORY_SNAPSHOT;
+
+BOOLEAN _app_physical (PR_MEMORY_OBJECT physical);
+BOOLEAN _app_snapshot (APP_MEMORY_SNAPSHOT *snapshot, BOOLEAN query_standby);

@@ -64,7 +64,6 @@ typedef struct _STATIC_DATA
 	HFONT hfont;
 	HICON hicon;
 	RECT icon_size;
-	ULONG ms_prev;
 } STATIC_DATA, *PSTATIC_DATA;
 
 typedef enum _CLEANUP_SOURCE_ENUM

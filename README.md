@@ -22,15 +22,25 @@ The upstream signature information below applies only to original Henry++ builds
 
 **Build and test:** place `henrypp/routine` at commit `f768aeaaf69b63819fe0500ed64f456b60ba02f7`
 beside the `memreduct` directory. With Visual Studio C++ Build Tools installed, run
-`.\build_local.ps1` and `.\tests\run.ps1` in PowerShell. Tests use synthetic samples and
-a gated worker thread. They do not purge system memory.
+`.\build_local.ps1` and `.\tests\run.ps1` in PowerShell. Tests read Windows memory
+counters, exercise the scheduler with synthetic inputs, render tray icons off-screen
+and check a hidden settings dialog with a temporary portable INI. They do not purge memory.
+
+**Cleanup profiles:** in Settings → Memory cleaning, select Manual, Automatic or Hotkey
+above the region list. A checkbox change affects just that profile. Each profile initially
+inherits `ReductMask2` and saves edits to `ManualCleanupMask`, `AutomaticCleanupMask`
+or `HotkeyCleanupMask`. An empty selection disables cleanup for that profile.
+CLI commands keep their own default and full masks.
 
 **Automatic cleanup:** usage thresholds can fire on the first timer tick. Cooldown and
 the independent periodic interval exclude sleep. Committed and standby triggers
 fire once and rearm after a drop of at least five percentage points below the limit.
-The standby percentage uses physical RAM as its denominator and counts priority 0
-only, unless full standby cleanup is allowed. A standby-only trigger cleans only
-the measured list. Simultaneous triggers combine their regions in one request.
+The standby percentage uses physical RAM as its denominator. Legacy profiles keep
+the independent standby trigger. After editing Automatic, select the standby list
+to monitor in that profile. Full standby and modified pages also require explicit
+permission. If only priority 0 is enabled, only those pages count towards the threshold.
+A standby-only trigger cleans the measured list. Simultaneous triggers combine
+their regions in one request.
 
 **CLI:** `memreduct.exe -clean` uses the default regions; `-clean:full` selects all
 supported regions. Add `-silent` for unattended use from an elevated process.

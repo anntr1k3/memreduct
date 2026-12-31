@@ -26,8 +26,9 @@ typedef struct _AUTO_INPUT
 {
 	ULONG regions;
 	ULONG commit, commit_limit;
-	ULONG standby, standby_limit;
-	BOOLEAN full_standby;
+	ULONG standby_low, standby_all, standby_limit;
+	BOOLEAN allow_freezes;
+	BOOLEAN inherited_regions;
 	BOOLEAN physical_high;
 	BOOLEAN interval_due;
 	BOOLEAN cooldown_due;
@@ -57,28 +58,27 @@ static ULONG _app_evaluateauto (AUTO_STATE *state, const AUTO_INPUT *input)
 {
 	ULONG regions = input->regions & REDUCT_MASK_ALL;
 	ULONG mask = 0;
-	if (!input->full_standby)
+	if (!input->allow_freezes)
 		regions &= ~REDUCT_MASK_FREEZES;
 
-	if (state->full_standby != input->full_standby)
+	BOOLEAN full_standby = input->allow_freezes && (input->inherited_regions || (regions & REDUCT_STANDBYLIST));
+	if (state->full_standby != full_standby)
 		state->standby_latch = 0;
-	state->full_standby = input->full_standby;
+	state->full_standby = full_standby;
 
 	if (_app_threshold (&state->commit_latch, input->commit, input->commit_limit, input->cooldown_due && regions))
 		mask |= regions;
 
-	if (_app_threshold (&state->standby_latch, input->standby, input->standby_limit, input->cooldown_due))
-		mask |= input->full_standby ? REDUCT_STANDBYLIST : REDUCT_STANDBYPRIORITY0LIST;
+	// Older configurations used a separate standby trigger. Once the user
+	// edits the automatic profile, its unchecked regions are always excluded.
+	ULONG standby_region = full_standby ? REDUCT_STANDBYLIST : REDUCT_STANDBYPRIORITY0LIST;
+	ULONG percent = full_standby ? input->standby_all : input->standby_low;
+	ULONG standby_limit = (input->inherited_regions || (regions & standby_region)) ? input->standby_limit : 0;
+	if (_app_threshold (&state->standby_latch, percent, standby_limit, input->cooldown_due))
+		mask |= standby_region;
 
 	if (input->interval_due || (input->cooldown_due && input->physical_high))
 		mask |= regions;
 
 	return mask;
-}
-
-static DWORD _app_resultcode (CLEANUP_RESULT result)
-{
-	if (result.attempted == result.failed)
-		return 2;
-	return result.failed ? 1 : ERROR_SUCCESS;
 }

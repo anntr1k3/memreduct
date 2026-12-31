@@ -10,27 +10,11 @@
 // Config functions (public routine uses _ex suffix for section_name parameter)
 #define _r_config_getboolean(key_name, def_value, section_name) _r_config_getboolean_ex((key_name), (def_value), (section_name))
 #define _r_config_getlong(key_name, def_value, section_name) _r_config_getlong_ex((key_name), (def_value), (section_name))
-#define _r_config_getlong64(key_name, def_value, section_name) _r_config_getlong64_ex((key_name), (def_value), (section_name))
 #define _r_config_getulong(key_name, def_value, section_name) _r_config_getulong_ex((key_name), (def_value), (section_name))
-#define _r_config_getulong64(key_name, def_value, section_name) _r_config_getulong64_ex((key_name), (def_value), (section_name))
-#define _r_config_getfont(key_name, logfont, dpi_value, section_name) _r_config_getfont_ex((key_name), (logfont), (dpi_value), (section_name))
 #define _r_config_setboolean(key_name, value, section_name) _r_config_setboolean_ex((key_name), (value), (section_name))
 #define _r_config_setlong(key_name, value, section_name) _r_config_setlong_ex((key_name), (value), (section_name))
 #define _r_config_setlong64(key_name, value, section_name) _r_config_setlong64_ex((key_name), (value), (section_name))
 #define _r_config_setulong(key_name, value, section_name) _r_config_setulong_ex((key_name), (value), (section_name))
-#define _r_config_setulong64(key_name, value, section_name) _r_config_setulong64_ex((key_name), (value), (section_name))
-#define _r_config_setfont(key_name, logfont, dpi_value, section_name) _r_config_setfont_ex((key_name), (logfont), (dpi_value), (section_name))
-
-FORCEINLINE BOOLEAN _r_config_invertboolean (
-	_In_ LPCWSTR key_name,
-	_In_ BOOLEAN def_value,
-	_In_opt_ LPCWSTR section_name
-)
-{
-	BOOLEAN new_val = !_r_config_getboolean_ex (key_name, def_value, section_name);
-	_r_config_setboolean_ex (key_name, new_val, section_name);
-	return new_val;
-}
 
 // Button / window control helpers renamed in private routine
 #define _r_button_ischecked _r_ctrl_isbuttonchecked
@@ -80,23 +64,6 @@ FORCEINLINE NTSTATUS _r_show_errormessage_compat (
 }
 #define _r_show_errormessage(hwnd, title, description, error_code, type) _r_show_errormessage_compat((hwnd), (title), (description), (error_code), (type))
 
-// Tray popup returns BOOLEAN in private routine
-FORCEINLINE BOOLEAN _r_tray_popup_compat (
-	_In_ HWND hwnd,
-	_In_ LPCGUID guid,
-	_In_opt_ ULONG icon_id,
-	_In_opt_ LPCWSTR title,
-	_In_opt_ LPCWSTR text
-)
-{
-	if (!hwnd)
-		return FALSE;
-
-	(_r_tray_popup) (hwnd, guid, icon_id, title, text);
-	return TRUE;
-}
-#define _r_tray_popup(hwnd, guid, icon_id, title, text) _r_tray_popup_compat((hwnd), (guid), (icon_id), (title), (text))
-
 // _r_sys_setprocessprivilege added hwnd as 1st arg in private routine
 #define _r_sys_setprocessprivilege(hwnd, hprocess, privileges, count, is_enable) (_r_sys_setprocessprivilege)((hprocess), (privileges), (count), (is_enable))
 
@@ -110,44 +77,6 @@ FORCEINLINE UINT_PTR _r_sys_settimer (
 {
 	return SetTimer (hwnd, event_id, elapse, timer_proc);
 }
-
-// _r_wnd_adjustrectangletoworkingarea swapped args in private routine
-#define _r_wnd_adjustrectangletoworkingarea(hwnd, rectangle) (_r_wnd_adjustrectangletoworkingarea)((rectangle), (hwnd))
-
-// _r_sys_createprocess takes PR_STRINGREF in private routine vs LPCWSTR in public routine
-FORCEINLINE NTSTATUS _r_sys_createprocess_compat (
-	_In_opt_ PR_STRINGREF file_name,
-	_In_opt_ PR_STRINGREF command_line,
-	_In_opt_ PR_STRINGREF current_directory,
-	_In_ BOOLEAN is_wait
-)
-{
-	return (_r_sys_createprocess) (
-		file_name ? file_name->buffer : NULL,
-		command_line ? command_line->buffer : NULL,
-		current_directory ? current_directory->buffer : NULL,
-		is_wait
-	);
-}
-#define _r_sys_createprocess(file_name, command_line, current_directory, is_wait) _r_sys_createprocess_compat((file_name), (command_line), (current_directory), (is_wait))
-
-// Hashtable enum hash_code changed from PULONG_PTR to PULONG in private routine
-FORCEINLINE BOOLEAN _r_obj_enumhashtable_compat (
-	_In_ PR_HASHTABLE hashtable,
-	_Out_opt_ PVOID_PTR entry_ptr,
-	_Out_opt_ PULONG hash_code_ptr,
-	_Inout_ PULONG_PTR enum_key
-)
-{
-	ULONG_PTR hash_code_tmp = 0;
-	BOOLEAN result = (_r_obj_enumhashtable) (hashtable, entry_ptr, hash_code_ptr ? &hash_code_tmp : NULL, enum_key);
-
-	if (result && hash_code_ptr)
-		*hash_code_ptr = (ULONG)hash_code_tmp;
-
-	return result;
-}
-#define _r_obj_enumhashtable _r_obj_enumhashtable_compat
 
 // Standard Windows Memory List Information structure (not defined in public routine/ntapi.h)
 #ifndef _SYSTEM_MEMORY_LIST_INFORMATION_DEFINED
