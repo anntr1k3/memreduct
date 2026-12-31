@@ -21,6 +21,10 @@
 #define WM_REFRESH_OVERVIEW (WM_APP + 42)
 
 static ULONG previous_percent = MAXULONG;
+static BOOLEAN previous_cleaning;
+static BOOLEAN icon_dirty = TRUE;
+static BOOLEAN tray_ready;
+static ULONG tray_retries;
 
 // Only the UI thread manages the handle, scheduler and application lifetime.
 static HANDLE cleanup_thread;
@@ -28,6 +32,8 @@ static APP_CLEANUP_CONTEXT cleanup_context;
 static BOOLEAN cleanup_in_progress;
 static BOOLEAN shutdown_requested;
 static BOOLEAN timer_ready;
+
+VOID _app_iconredraw (_In_opt_ HWND hwnd);
 
 static VOID _app_cleanbutton (HWND hwnd)
 {
@@ -109,7 +115,7 @@ static VOID _app_finishcleanup (
 	{
 		if (src == SOURCE_CMDLINE)
 			_r_show_message (hwnd, MB_OK | MB_ICONINFORMATION, _r_locale_getstring (IDS_SETTINGS_MEMORY), buffer_result);
-		else if (hwnd)
+		else if (hwnd && tray_ready)
 			_r_tray_popup (hwnd, &GUID_TrayIcon, flags, _r_app_getname (), buffer_result);
 	}
 
@@ -162,7 +168,7 @@ static DWORD _app_memoryclean_ex (
 			}
 			else
 			{
-				if (hwnd)
+				if (hwnd && tray_ready)
 					_r_tray_popup (hwnd, &GUID_TrayIcon, flags, _r_app_getname (), _r_locale_getstring (IDS_STATUS_NOPRIVILEGES));
 			}
 		}
@@ -176,7 +182,7 @@ static DWORD _app_memoryclean_ex (
 	mask &= src == SOURCE_AUTO ? REDUCT_MASK_AUTO : REDUCT_MASK_ALL;
 	if (!mask)
 	{
-		if (hwnd && !is_silent && src != SOURCE_AUTO)
+		if (hwnd && tray_ready && !is_silent && src != SOURCE_AUTO)
 			_r_tray_popup (hwnd, &GUID_TrayIcon, flags, APP_DISPLAY_NAME, _r_locale_getstring (IDS_EMPTY_PROFILE));
 		return ERROR_INVALID_PARAMETER;
 	}
@@ -205,6 +211,7 @@ static DWORD _app_memoryclean_ex (
 		if (error == ERROR_SUCCESS)
 		{
 			_app_cleanbutton (hwnd);
+			_app_iconredraw (hwnd);
 			return ERROR_SUCCESS;
 		}
 
@@ -235,6 +242,19 @@ VOID _app_memoryclean (
 	_app_memoryclean_ex (hwnd, src, mask, FALSE, 0);
 }
 
+static BOOLEAN _app_trayregister (HWND hwnd)
+{
+	HICON hicon = cleanup_in_progress ? _app_iconcreate_ex (MAXULONG, TRUE) : _app_iconcreate (MAXULONG);
+	if (!hicon)
+		hicon = _app_iconcreate_ex (MAXULONG, cleanup_in_progress);
+	tray_ready = _app_trayadd (hwnd, hicon, APP_DISPLAY_NAME);
+	if (tray_ready)
+		tray_retries = 0;
+	else
+		_r_log (LOG_LEVEL_WARNING, NULL, L"Shell_NotifyIconW", NULL, GetLastError ());
+	return tray_ready;
+}
+
 VOID _app_updateinfo (
 	_In_ HWND hwnd,
 	_In_ BOOLEAN is_autoclean
@@ -258,12 +278,17 @@ VOID _app_updateinfo (
 			_app_schedulefailed ();
 	}
 
-	// check previous percent to prevent icon redraw
-	if (previous_percent != mem_info.physical_memory.percent)
+	// check previous value/state to prevent unnecessary icon redraw
+	ULONG tray_value = _app_trayvalue (&snapshot);
+	if (icon_dirty || previous_percent != tray_value || previous_cleaning != cleanup_in_progress)
 	{
-		hicon = _app_iconcreate (mem_info.physical_memory.percent);
+		hicon = _app_iconcreate_ex (tray_value, cleanup_in_progress);
 		if (hicon)
-			previous_percent = mem_info.physical_memory.percent;
+		{
+			icon_dirty = FALSE;
+			previous_percent = tray_value;
+			previous_cleaning = cleanup_in_progress;
+		}
 	}
 
 	WCHAR page[32] = L"-", cache[32] = L"-", commit[32] = L"-";
@@ -273,20 +298,23 @@ VOID _app_updateinfo (
 		_r_format_bytesize64 (cache, RTL_NUMBER_OF (cache), mem_info.system_cache.used_bytes);
 	if (snapshot.committed != MAXULONG)
 		_r_str_printf (commit, RTL_NUMBER_OF (commit), L"%lu%%", snapshot.committed);
-	_r_tray_setinfoformat (
-		hwnd,
-		&GUID_TrayIcon,
-		hicon,
-		L"%s: %" TEXT (PR_DOUBLE) L"%%\r\n%s: %s\r\n%s: %s\r\n%s: %s",
-		_r_locale_getstring (IDS_GROUP_1),
-		mem_info.physical_memory.percent_f,
-		_r_locale_getstring (IDS_GROUP_2),
-		page,
-		_r_locale_getstring (IDS_GROUP_3),
-		cache,
-		_r_locale_getstring (IDS_TRIGGER_COMMIT),
-		commit
-	);
+	if (tray_ready)
+	{
+		_r_tray_setinfoformat (
+			hwnd,
+			&GUID_TrayIcon,
+			hicon,
+			L"%s: %" TEXT (PR_DOUBLE) L"%%\r\n%s: %s\r\n%s: %s\r\n%s: %s",
+			_r_locale_getstring (IDS_GROUP_1),
+			mem_info.physical_memory.percent_f,
+			_r_locale_getstring (IDS_GROUP_2),
+			page,
+			_r_locale_getstring (IDS_GROUP_3),
+			cache,
+			_r_locale_getstring (IDS_TRIGGER_COMMIT),
+			commit
+		);
+	}
 
 	if (show)
 		_app_overviewupdate (hwnd, &snapshot);
@@ -314,6 +342,7 @@ VOID CALLBACK _app_timercallback (
 		if (!shutdown_requested)
 			_app_finishcleanup (hwnd, cleanup_context.src, cleanup_context.result, cleanup_context.buffer_region, FALSE);
 		cleanup_in_progress = FALSE;
+		icon_dirty = TRUE;
 	}
 
 	if (shutdown_requested)
@@ -323,6 +352,15 @@ VOID CALLBACK _app_timercallback (
 		return;
 	}
 
+	if (!tray_ready && tray_retries < TRAY_REGISTER_RETRIES)
+	{
+		++tray_retries;
+		if (_app_trayregister (hwnd))
+			icon_dirty = TRUE;
+		else if (tray_retries == TRAY_REGISTER_RETRIES)
+			_r_wnd_toggle (hwnd, TRUE);
+	}
+
 	_app_updateinfo (hwnd, TRUE);
 }
 
@@ -330,6 +368,7 @@ VOID _app_iconredraw (
 	_In_opt_ HWND hwnd
 )
 {
+	icon_dirty = TRUE;
 	previous_percent = MAXULONG;
 
 	if (hwnd)
@@ -469,6 +508,8 @@ INT_PTR CALLBACK SettingsProc (
 					_r_button_setcheck (hwnd, IDC_SHOW_CLEAN_RESULT_CHK, _r_config_getboolean (L"BalloonCleanResults", TRUE, NULL));
 					_r_button_setcheck (hwnd, IDC_NOTIFICATIONSOUND_CHK, _r_config_getboolean (L"IsNotificationsSound", TRUE, NULL));
 
+					_r_combobox_setcurrentitem (hwnd, IDC_TRAYMETRIC, _app_traymetric ());
+
 					break;
 				}
 			}
@@ -547,6 +588,14 @@ INT_PTR CALLBACK SettingsProc (
 
 					_r_ctrl_setstring (hwnd, IDC_SHOW_CLEAN_RESULT_CHK, _r_locale_getstring (IDS_SHOW_CLEAN_RESULT_CHK));
 					_r_ctrl_setstring (hwnd, IDC_NOTIFICATIONSOUND_CHK, _r_locale_getstring (IDS_NOTIFICATIONSOUND_CHK));
+
+					_r_ctrl_setstring (hwnd, IDC_TRAYMETRIC_HINT, _r_locale_getstring (IDS_TRAYMETRIC_HINT));
+
+					_r_combobox_clear (hwnd, IDC_TRAYMETRIC);
+					_r_combobox_insertitem (hwnd, IDC_TRAYMETRIC, TRAY_METRIC_RAM, _r_locale_getstring (IDS_GROUP_1), TRAY_METRIC_RAM);
+					_r_combobox_insertitem (hwnd, IDC_TRAYMETRIC, TRAY_METRIC_COMMIT, _r_locale_getstring (IDS_VIEW_COMMIT), TRAY_METRIC_COMMIT);
+					_r_combobox_insertitem (hwnd, IDC_TRAYMETRIC, TRAY_METRIC_PAGEFILE, _r_locale_getstring (IDS_GROUP_2), TRAY_METRIC_PAGEFILE);
+					_r_combobox_setcurrentitembylparam (hwnd, IDC_TRAYMETRIC, _app_traymetric ());
 
 					break;
 				}
@@ -926,6 +975,17 @@ INT_PTR CALLBACK SettingsProc (
 					break;
 				}
 
+				case IDC_TRAYMETRIC:
+				{
+					if (notify_code == CBN_SELCHANGE)
+					{
+						_r_config_setulong (L"TrayMetric", _r_calc_clamp ((ULONG)_r_combobox_getcurrentitem (hwnd, ctrl_id), TRAY_METRIC_RAM, TRAY_METRIC_PAGEFILE), NULL);
+						_app_iconredraw (_r_app_gethwnd ());
+					}
+
+					break;
+				}
+
 				case IDC_SHOW_CLEAN_RESULT_CHK:
 				{
 					_r_config_setboolean (L"BalloonCleanResults", _r_button_ischecked (hwnd, ctrl_id), NULL);
@@ -1102,7 +1162,9 @@ INT_PTR CALLBACK DlgProc (
 			KillTimer (hwnd, UID);
 			UnregisterHotKey (hwnd, UID);
 
-			_r_tray_destroy (hwnd, &GUID_TrayIcon);
+			if (tray_ready)
+				_r_tray_destroy (hwnd, &GUID_TrayIcon);
+			tray_ready = FALSE;
 
 			_app_icondestroy ();
 
@@ -1115,7 +1177,8 @@ INT_PTR CALLBACK DlgProc (
 		{
 			_app_iconinit (_r_dc_gettaskbardpi ());
 
-			_r_tray_create (hwnd, &GUID_TrayIcon, RM_TRAYICON, _app_iconcreate (MAXULONG), APP_DISPLAY_NAME, FALSE);
+			tray_retries = 0;
+			_app_trayregister (hwnd);
 
 			_app_iconredraw (hwnd);
 
@@ -1134,7 +1197,8 @@ INT_PTR CALLBACK DlgProc (
 		{
 			_app_iconinit (_r_dc_gettaskbardpi ());
 
-			_r_tray_create (hwnd, &GUID_TrayIcon, RM_TRAYICON, _app_iconcreate (MAXULONG), APP_DISPLAY_NAME, FALSE);
+			tray_retries = 0;
+			_app_trayregister (hwnd);
 
 			_app_iconredraw (hwnd);
 

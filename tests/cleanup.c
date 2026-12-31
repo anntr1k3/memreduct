@@ -80,6 +80,7 @@ int main (int argc, char **argv)
 		CHECK (saved_excl && _app_matchprocesslist (saved_excl->buffer, L"cs2.exe") && _app_matchprocesslist (saved_excl->buffer, L"blender.exe"));
 		if (saved_excl)
 			_r_obj_dereference (saved_excl);
+		CHECK (_app_traymetric () == TRAY_METRIC_COMMIT);
 		printf ("%u reload checks passed\n", checks);
 		return 0;
 	}
@@ -373,18 +374,45 @@ int main (int argc, char **argv)
 
 	_app_iconinit (96);
 	CHECK (_app_iconcreate (100));
+	CHECK (_app_iconcreate_ex (0, FALSE));
+	CHECK (_app_iconcreate_ex (MAXULONG, FALSE));
+	CHECK (_app_iconcreate_ex (50, TRUE));
 	DWORD gdi = GetGuiResources (GetCurrentProcess (), GR_GDIOBJECTS);
 	DWORD user = GetGuiResources (GetCurrentProcess (), GR_USEROBJECTS);
 	for (ULONG i = 0; i < 1000; ++i)
 	{
 		if (!(i % 100))
 			_app_iconinit (96 + (i / 100 % 4) * 24);
-		if (!_app_iconcreate (i % 101))
+		if (!_app_iconcreate_ex (i % 101, (i % 10) == 0))
 			return 1;
 	}
 	CHECK (GetGuiResources (GetCurrentProcess (), GR_GDIOBJECTS) <= gdi);
 	CHECK (GetGuiResources (GetCurrentProcess (), GR_USEROBJECTS) <= user);
 	_app_icondestroy ();
+
+	{
+		APP_MEMORY_SNAPSHOT metric_snap = snapshot;
+		metric_snap.memory.physical_memory.percent = 42;
+		metric_snap.committed = 67;
+		metric_snap.pagefile_valid = TRUE;
+		metric_snap.memory.page_file.total_bytes = 1024;
+		metric_snap.memory.page_file.percent = 19;
+		_r_config_setulong (L"TrayMetric", TRAY_METRIC_RAM, NULL);
+		CHECK (_app_trayvalue (&metric_snap) == 42);
+		_r_config_setulong (L"TrayMetric", TRAY_METRIC_COMMIT, NULL);
+		CHECK (_app_trayvalue (&metric_snap) == 67);
+		_r_config_setulong (L"TrayMetric", TRAY_METRIC_PAGEFILE, NULL);
+		CHECK (_app_trayvalue (&metric_snap) == 19);
+		metric_snap.pagefile_valid = FALSE;
+		CHECK (_app_trayvalue (&metric_snap) == MAXULONG);
+		metric_snap.pagefile_valid = TRUE;
+		metric_snap.memory.page_file.total_bytes = 0;
+		CHECK (_app_trayvalue (&metric_snap) == MAXULONG);
+		_r_config_setulong (L"TrayMetric", 99, NULL);
+		CHECK (_app_traymetric () == TRAY_METRIC_PAGEFILE);
+		_r_config_setulong (L"TrayMetric", TRAY_METRIC_COMMIT, NULL);
+		CHECK (_app_traymetric () == TRAY_METRIC_COMMIT);
+	}
 
 	job.gate = CreateEventW (NULL, TRUE, FALSE, NULL);
 	CHECK (job.gate);

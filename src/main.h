@@ -31,6 +31,14 @@ DEFINE_GUID (GUID_TrayIcon, 0xAE9053F0, 0x8D59, 0x4803, 0x9A, 0xBB, 0x74, 0xAF, 
 #define TRAY_COLOR_BG RGB(0x00, 0x80, 0x40)
 #define TRAY_COLOR_WARNING RGB(0xFF, 0x80, 0x40)
 #define TRAY_COLOR_DANGER RGB(0xEC, 0x1C, 0x24)
+#define TRAY_COLOR_CLEANING RGB(0x00, 0x78, 0xD7)
+
+// tray icon metric
+#define TRAY_METRIC_RAM 0
+#define TRAY_METRIC_COMMIT 1
+#define TRAY_METRIC_PAGEFILE 2
+
+#define TRAY_REGISTER_RETRIES 10
 
 // memory cleaning mask
 #define REDUCT_WORKINGSET 0x01

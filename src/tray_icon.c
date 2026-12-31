@@ -18,6 +18,37 @@ ULONG _app_getwarningvalue ()
 	return _r_calc_clamp (_r_config_getulong (L"TrayLevelWarning", DEFAULT_WARNING_LEVEL, NULL), 0, 100);
 }
 
+ULONG _app_traymetric (void)
+{
+	return _r_calc_clamp (_r_config_getulong (L"TrayMetric", TRAY_METRIC_RAM, NULL), TRAY_METRIC_RAM, TRAY_METRIC_PAGEFILE);
+}
+
+ULONG _app_trayvalue (const APP_MEMORY_SNAPSHOT *snapshot)
+{
+	if (!snapshot)
+		return MAXULONG;
+
+	switch (_app_traymetric ())
+	{
+		case TRAY_METRIC_COMMIT:
+			return snapshot->committed;
+
+		case TRAY_METRIC_PAGEFILE:
+			if (!snapshot->pagefile_valid || !snapshot->memory.page_file.total_bytes)
+				return MAXULONG;
+			return snapshot->memory.page_file.percent;
+
+		default:
+			return snapshot->memory.physical_memory.percent;
+	}
+}
+
+static COLORREF _app_contrasttext (COLORREF bg_clr)
+{
+	ULONG luma = (299UL * GetRValue (bg_clr) + 587UL * GetGValue (bg_clr) + 114UL * GetBValue (bg_clr)) / 1000UL;
+	return luma > 170UL ? TRAY_COLOR_BLACK : TRAY_COLOR_TEXT;
+}
+
 static VOID _app_fontinit (
 	_Out_ PLOGFONT logfont,
 	_In_ LONG dpi_value
@@ -28,7 +59,7 @@ static VOID _app_fontinit (
 	_r_str_copy (logfont->lfFaceName, LF_FACESIZE, L"Segoe UI");
 
 	logfont->lfHeight = _r_dc_fontsizetoheight (8, dpi_value);
-	logfont->lfWeight = FW_NORMAL;
+	logfont->lfWeight = FW_SEMIBOLD;
 	logfont->lfCharSet = DEFAULT_CHARSET;
 	logfont->lfQuality = CLEARTYPE_QUALITY;
 }
@@ -61,11 +92,11 @@ static VOID _app_drawbackground (
 	SetBkColor (hdc, prev_clr);
 }
 
-HICON _app_iconcreate (
-	_In_opt_ ULONG percent
+HICON _app_iconcreate_ex (
+	_In_opt_ ULONG percent,
+	_In_ BOOLEAN is_cleaning
 )
 {
-	R_MEMORY_OBJECT physical;
 	WCHAR icon_text[0x08];
 	ICONINFO ii = {0};
 	R_STRINGREF sr;
@@ -73,40 +104,40 @@ HICON _app_iconcreate (
 	HICON hicon_new;
 	COLORREF bg_color, text_color;
 	INT prev_mode;
-	BOOLEAN has_danger;
+	BOOLEAN compact_font = FALSE;
 
 	if (!config.hdc || !config.hdc_mask || !config.hbitmap || !config.hbitmap_mask)
 		return NULL;
 
-	text_color = TRAY_COLOR_TEXT;
-	bg_color = TRAY_COLOR_BG;
-
-	if (percent == MAXULONG)
+	if (is_cleaning)
 	{
-		if (!_app_physical (&physical))
-			return NULL;
-		percent = physical.percent;
+		bg_color = TRAY_COLOR_CLEANING;
+		_r_str_copy (icon_text, RTL_NUMBER_OF (icon_text), L"...");
+	}
+	else if (percent == MAXULONG)
+	{
+		bg_color = TRAY_COLOR_BG;
+		_r_str_copy (icon_text, RTL_NUMBER_OF (icon_text), L"-");
+	}
+	else
+	{
+		bg_color = TRAY_COLOR_BG;
+
+		if (percent >= _app_getdangervalue ())
+			bg_color = TRAY_COLOR_DANGER;
+		else if (percent >= _app_getwarningvalue ())
+			bg_color = TRAY_COLOR_WARNING;
+
+		_r_str_fromulong (icon_text, RTL_NUMBER_OF (icon_text), percent);
+		compact_font = percent >= 100;
 	}
 
-	has_danger = (percent >= _app_getdangervalue ());
-
-	if (has_danger)
-	{
-		bg_color = TRAY_COLOR_DANGER;
-	}
-	else if (percent >= _app_getwarningvalue ())
-	{
-		bg_color = TRAY_COLOR_WARNING;
-	}
-
-	// set tray text
-	_r_str_fromulong (icon_text, RTL_NUMBER_OF (icon_text), percent);
-
+	text_color = _app_contrasttext (bg_color);
 	_r_obj_initializestringref (&sr, icon_text);
 
 	// draw main device context
 	prev_bmp = SelectObject (config.hdc, config.hbitmap);
-	prev_font = SelectObject (config.hdc, percent >= 100 && config.hfont_three ? config.hfont_three : config.hfont);
+	prev_font = SelectObject (config.hdc, compact_font && config.hfont_three ? config.hfont_three : config.hfont);
 	prev_mode = SetBkMode (config.hdc, TRANSPARENT);
 
 	_app_drawbackground (config.hdc, bg_color, bg_color, bg_color, &config.icon_size);
@@ -138,6 +169,51 @@ HICON _app_iconcreate (
 	config.hicon = hicon_new;
 
 	return config.hicon;
+}
+
+HICON _app_iconcreate (
+	_In_opt_ ULONG percent
+)
+{
+	if (percent == MAXULONG)
+	{
+		R_MEMORY_OBJECT physical;
+		if (!_app_physical (&physical))
+			return NULL;
+		percent = physical.percent;
+	}
+
+	return _app_iconcreate_ex (percent, FALSE);
+}
+
+BOOLEAN _app_trayadd (
+	_In_ HWND hwnd,
+	_In_ HICON hicon,
+	_In_opt_ LPCWSTR tooltip
+)
+{
+	NOTIFYICONDATAW nid = {0};
+
+	if (!hwnd)
+		return FALSE;
+
+	nid.cbSize = sizeof (nid);
+	nid.hWnd = hwnd;
+	nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_GUID | NIF_SHOWTIP;
+	nid.uCallbackMessage = RM_TRAYICON;
+	nid.hIcon = hicon;
+	nid.guidItem = GUID_TrayIcon;
+
+	if (tooltip)
+		_r_str_copy (nid.szTip, RTL_NUMBER_OF (nid.szTip), tooltip);
+
+	if (!Shell_NotifyIconW (NIM_ADD, &nid))
+		return FALSE;
+
+	nid.uVersion = NOTIFYICON_VERSION_4;
+	Shell_NotifyIconW (NIM_SETVERSION, &nid);
+
+	return TRUE;
 }
 
 VOID _app_icondestroy ()
